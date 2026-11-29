@@ -99,6 +99,7 @@ import { pathToFileURL } from 'node:url';
 
 import { decideDelivery } from './delivery.mjs';
 import {
+  alsoThroughText,
   codeSpan,
   exploitLanguage,
   extraProbeEnv,
@@ -1195,6 +1196,8 @@ function securitySummary(findings, attempted, fuzzed, result) {
       lines.push(`- **${cls}**${cwe ? ` (${cwe})` : ''}${site ? ` ${site}` : ''}${pkg ? ` ${pkg}` : ''}`);
       // The whole sentence: it is the finding. A thrown probe error arrives with an `Error: ` prefix that says nothing.
       if (one.sentence) lines.push(`  ${plain(String(one.sentence).replace(/^Error: /, ''), 1200)}`);
+      const also = alsoThroughText(one, codeSpan);
+      if (also) lines.push(`  ${also}`);
       const program = one.program ? String(one.program) : '';
       if (program && program.length <= budget) {
         budget -= program.length;

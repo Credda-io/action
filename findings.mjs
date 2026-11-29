@@ -48,6 +48,14 @@ export function securityCounts(result) {
   return { findings, probes: probes.length, fuzzed };
 }
 
+/** A folded finding's other exports: "The same defect was also reached through `a` and 2 more. It is listed once." `name` wraps an untrusted function name. */
+export function alsoThroughText(finding, name, max = 6) {
+  const fns = (Array.isArray(finding?.alsoThrough) ? finding.alsoThrough : []).map((z) => z?.function).filter((f) => typeof f === 'string' && f !== '');
+  if (fns.length === 0) return '';
+  const shown = fns.slice(0, max).map((f) => name(f.slice(0, 120)));
+  return `The same defect was also reached through ${shown.join(', ')}${fns.length > max ? ` and ${fns.length - max} more` : ''}. It is listed once.`;
+}
+
 /** "Ran 6 exploit probes and fuzzed 2 exported functions". */
 export function ranText(probes, fuzzed) {
   const fuzzText = fuzzed > 0 ? ` and fuzzed ${fuzzed} exported function${fuzzed === 1 ? '' : 's'}` : '';
@@ -470,6 +478,8 @@ function sourceLine(r, name, text) {
   if (compiled) counts.push(`${compiled} JSX or decorator file${compiled === 1 ? '' : 's'} compiled with TypeScript first`);
   const components = whole(r.components);
   if (components) counts.push(`${components} React component${components === 1 ? '' : 's'} set aside and not called`);
+  const stubs = whole(r.assetStubs);
+  if (stubs) counts.push(`${stubs} imported stylesheet, image or font file${stubs === 1 ? '' : 's'} replaced with an empty stub`);
   counts.push(failedText(failed, name, text));
   return `Loaded from source: no build output, so ${node ? `Node ${node}` : 'Node'} type stripping loaded ${what}. ${counts.join(', ')}.`;
 }
