@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { alsoThroughText, codeSpan, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityCounts } from '../findings.mjs';
+import { alsoThroughText, codeSpan, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityCounts, unprovenSection } from '../findings.mjs';
 import { readFindings, slackMessage } from '../integrations.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -280,5 +280,20 @@ describe('engine v0.1.21 fields', () => {
     assert.equal(alsoThroughText({}, codeSpan), '');
     const reach = { from: 'modules', imported: ['lib/a.ts'], failed: [], overCap: 0, cap: 32, filesLoaded: 2, node: 'v22.1.0', assetStubs: 3 };
     assert.match(reachSection({ findings: [], fuzz: { functions: 1, calls: 5, reach } }).find((l) => l.startsWith('- Loaded from source')), /3 imported stylesheet, image or font files replaced with an empty stub, /);
+  });
+  it('engine v0.1.25: template-source proofs are listed as unproven, and functions the budget missed are counted', () => {
+    assert.deepEqual(unprovenSection({ findings: [] }), []);
+    const one = { class: 'UNCONTROLLED_RECURSION', cwe: 'CWE-674', site: { kind: 'package', file: 'pyproject.toml' }, sentence: 'Error: deep <b>', reason: 'r', alsoThrough: [{ function: 'Template' }] };
+    const lines = unprovenSection({ unprovenByDesign: [one] }, (t) => t.replace(/</g, '&lt;'));
+    assert.equal(lines[0], '### 1 listed as unproven');
+    assert.match(lines[2], /not counted as findings/);
+    assert.match(lines[4], /^- \*\*UNCONTROLLED_RECURSION\*\* \(CWE-674\)/);
+    assert.equal(lines[5], '  deep &lt;b>');
+    assert.match(lines[6], /also reached through `Template`/);
+    const many = unprovenSection({ unprovenByDesign: Array.from({ length: 12 }, () => one) });
+    assert.ok(many.includes('- and 2 more, in `security.json` under `unprovenByDesign`.'));
+    const z = { functions: 4, calls: 900, hits: 0, proven: 0, dropped: [], targets: [{ name: 'a', stoppedBy: 'time' }, { name: 'b', stoppedBy: 'time' }, { name: 'c', stoppedBy: 'not reached: the fuzz budget ran out before this function\'s turn' }, { name: 'd', stoppedBy: 'not reached: x' }] };
+    assert.equal(securityCounts({ pythonFuzz: z }).fuzzed, 2);
+    assert.ok(reachSection({ findings: [], pythonFuzz: z }).some((l) => l.includes('Python fuzzing: 2 of 4 exported functions fuzzed, 900 calls. 2 not reached, because the fuzz budget ran out first. 0 oracle hits, 0 proven, 0 dropped.')));
   });
 });

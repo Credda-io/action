@@ -120,6 +120,7 @@ import {
   reachWarning,
   securityCounts,
   siteText,
+  unprovenSection,
   workspaceReach,
 } from './findings.mjs';
 import { deliverSecurityFixes, deliveryRecord, fixesSummary } from './security-fix.mjs';
@@ -1219,6 +1220,7 @@ function securitySummary(findings, attempted, fuzzed, result) {
       lines.push('');
     }
   }
+  lines.push(...unprovenSection(result, (t) => plain(t, 600)));
   lines.push(...reachSection(result));
   lines.push(`[Action run](${runUrl()})`, '');
   return lines.join('\n');
