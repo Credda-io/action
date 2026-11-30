@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityCounts } from '../findings.mjs';
+import { alsoThroughText, codeSpan, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityCounts } from '../findings.mjs';
 import { readFindings, slackMessage } from '../integrations.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -272,5 +272,13 @@ describe('engine v0.1.21 fields', () => {
     assert.ok(reachSection(result).some((l) => l.includes('Python fuzzing: 10 exported functions found, none called, so nothing was fuzzed.')));
     assert.match(reachSummaryText(result), /10 Python exported functions found, none called/);
     assert.equal(securityCounts({ fuzz: { functions: 2, calls: 5 }, pythonFuzz: { functions: 3 } }).fuzzed, 5);
+  });
+
+  it('engine v0.1.24: a folded finding names its other exports, and asset stubs are counted', () => {
+    assert.equal(alsoThroughText({ alsoThrough: [{ function: 'full_load' }, { function: 'a`b' }] }, codeSpan), `The same defect was also reached through ${codeSpan('full_load')}, ${codeSpan('a`b')}. It is listed once.`);
+    assert.equal(alsoThroughText({ alsoThrough: [{ function: 'a' }, { function: 'b' }, { function: 'c' }] }, codeSpan, 2), 'The same defect was also reached through `a`, `b` and 1 more. It is listed once.');
+    assert.equal(alsoThroughText({}, codeSpan), '');
+    const reach = { from: 'modules', imported: ['lib/a.ts'], failed: [], overCap: 0, cap: 32, filesLoaded: 2, node: 'v22.1.0', assetStubs: 3 };
+    assert.match(reachSection({ findings: [], fuzz: { functions: 1, calls: 5, reach } }).find((l) => l.startsWith('- Loaded from source')), /3 imported stylesheet, image or font files replaced with an empty stub, /);
   });
 });
