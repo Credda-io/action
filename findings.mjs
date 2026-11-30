@@ -39,11 +39,15 @@ export const NOTHING_PROVEN =
  * fuzzed. A fuzz finding is also listed as a probe (id `CLASS@fuzz:fn`), so it is
  * counted under fuzzing instead.
  */
+/** How many listed functions the fuzz budget ran out before: the engine marks each `not reached: <why>`. */
+export const notReached = (z) =>
+  (Array.isArray(z?.targets) ? z.targets.filter((t) => String(t?.stoppedBy ?? '').startsWith('not reached: ')).length : 0);
+
 export function securityCounts(result) {
   const findings = Array.isArray(result?.findings) ? result.findings : [];
   const probes = Array.isArray(result?.probes) ? result.probes.filter((p) => !String(p.id).includes('@fuzz:')) : [];
   // A record that listed functions and made 0 calls fuzzed nothing (gdown, engine v0.1.23: "10 exported functions, 0 calls").
-  const called = (z) => (z?.calls === 0 ? 0 : (z?.functions ?? 0));
+  const called = (z) => (z?.calls === 0 ? 0 : Math.max(0, (z?.functions ?? 0) - notReached(z)));
   const fuzzed = called(result?.fuzz) + called(result?.pythonFuzz);
   return { findings, probes: probes.length, fuzzed };
 }
@@ -484,6 +488,37 @@ function sourceLine(r, name, text) {
   return `Loaded from source: no build output, so ${node ? `Node ${node}` : 'Node'} type stripping loaded ${what}. ${counts.join(', ')}.`;
 }
 
+/** The most template-source proofs the job summary lists before "and K more". */
+export const MAX_UNPROVEN_LISTED = 10;
+
+/**
+ * The job summary's lines for proofs the engine moved out of the findings
+ * (`unprovenByDesign`): an exploit ran, but only through a template compiler.
+ * `escape` makes the engine's sentence safe as markdown. [] when there are none.
+ */
+export function unprovenSection(result, escape = (t) => t) {
+  const all = Array.isArray(result?.unprovenByDesign) ? result.unprovenByDesign : [];
+  if (all.length === 0) return [];
+  const lines = [
+    `### ${all.length} listed as unproven`,
+    '',
+    'An exploit ran, but only through a function that compiles template source. Running attacker-written template source is what that function is for, so these are not counted as findings.',
+    '',
+  ];
+  for (const one of all.slice(0, MAX_UNPROVEN_LISTED)) {
+    const site = siteText(one?.site, codeSpan);
+    const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(one?.class)) ? one.class : 'UNNAMED_CLASS';
+    const cwe = /^CWE-[0-9]{1,5}$/.test(String(one?.cwe)) ? one.cwe : '';
+    lines.push(`- **${cls}**${cwe ? ` (${cwe})` : ''}${site ? ` ${site}` : ''}`);
+    if (one?.sentence) lines.push(`  ${escape(String(one.sentence).replace(/^Error: /, ''))}`);
+    const also = alsoThroughText(one, codeSpan);
+    if (also) lines.push(`  ${also}`);
+  }
+  if (all.length > MAX_UNPROVEN_LISTED) lines.push(`- and ${all.length - MAX_UNPROVEN_LISTED} more, in \`security.json\` under \`unprovenByDesign\`.`);
+  lines.push('');
+  return lines;
+}
+
 /** One fuzz record as a sentence, from its counts only. */
 function fuzzSentence(label, z) {
   const fns = whole(z.functions);
@@ -495,6 +530,10 @@ function fuzzSentence(label, z) {
   const tail = [hits !== null ? `${hits} oracle hit${hits === 1 ? '' : 's'}` : '', proven !== null ? `${proven} proven` : '', dropped !== null ? `${dropped} dropped` : '']
     .filter((s) => s !== '');
   if (fns > 0 && calls === 0) return `${label}: ${fns} exported function${fns === 1 ? '' : 's'} found, none called, so nothing was fuzzed.`;
+  const missed = Math.min(notReached(z), fns);
+  if (missed > 0) {
+    return `${label}: ${fns - missed} of ${fns} exported functions fuzzed${calls !== null ? `, ${calls} call${calls === 1 ? '' : 's'}` : ''}. ${missed} not reached, because the fuzz budget ran out first.${tail.length > 0 ? ` ${tail.join(', ')}.` : ''}`;
+  }
   return `${label}: ${fns} exported function${fns === 1 ? '' : 's'}${calls !== null ? `, ${calls} call${calls === 1 ? '' : 's'}` : ''}.${tail.length > 0 ? ` ${tail.join(', ')}.` : ''}`;
 }
 
