@@ -674,6 +674,15 @@ export function reachSection(result) {
   if (py && typeof py === 'object') {
     const imported = Array.isArray(py.imported) ? py.imported.length : 0;
     items.push(`Python modules: ${imported} imported. ${failedText(Array.isArray(py.failed) ? py.failed : [], name, text)}.`);
+    // The scan configured Django itself; said, because the checkout did not.
+    const dm = py.djangoMinimal;
+    if (dm && typeof dm === 'object') {
+      items.push(`Django settings: nothing in the checkout configures them, so minimal settings were used (Django's defaults, no database)${typeof dm.error === 'string' && dm.error !== '' ? `, and Django did not start with them: ${text(dm.error, 200)}` : ''}.`);
+    }
+    const data = result?.python?.dataFilesCopied;
+    if (data && typeof data === 'object' && whole(data.files) > 0) {
+      items.push(`Python data files: ${whole(data.files)} root-level and data file${whole(data.files) === 1 ? ' was' : 's were'} copied beside the modules, so reads beside the code find them${data.capped === true ? ' (stopped at the cap)' : ''}.`);
+    }
   }
   if (typeof result?.note === 'string' && result.note !== '') items.push(`Engine note: ${text(result.note, 300)}`);
   for (const [label, z] of fuzzRecords(result)) {

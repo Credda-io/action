@@ -296,4 +296,19 @@ describe('engine v0.1.21 fields', () => {
     assert.equal(securityCounts({ pythonFuzz: z }).fuzzed, 2);
     assert.ok(reachSection({ findings: [], pythonFuzz: z }).some((l) => l.includes('Python fuzzing: 2 of 4 exported functions fuzzed, 900 calls. 2 not reached, because the fuzz budget ran out first. 0 oracle hits, 0 proven, 0 dropped.')));
   });
+  it('engine v0.1.28: minimal Django settings and copied data files are said; a folded probe finding with no fuzz record names its exports', () => {
+    const python = (reach, extra = {}) => ({ findings: [], python: { reach: { imported: ['rest_framework'], failed: [], ...reach }, ...extra } });
+    const dj = reachSection(python({ djangoMinimal: { apps: ['django.contrib.auth', 'rest_framework'] } }));
+    assert.ok(dj.includes("- Django settings: nothing in the checkout configures them, so minimal settings were used (Django's defaults, no database)."));
+    const failed = reachSection(python({ djangoMinimal: { apps: [], error: 'LookupError: <b>x</b>' } })).find((l) => l.startsWith('- Django settings'));
+    assert.ok(failed.includes('and Django did not start with them: LookupError'));
+    assert.ok(failed.includes('\\<b\\>') && !failed.includes(' <b>'), 'the engine\'s text is escaped');
+    assert.ok(!reachSection(python({})).some((l) => l.startsWith('- Django settings')));
+    const data = reachSection(python({}, { dataFilesCopied: { files: 365, bytes: 5118947, entries: ['CHANGELOG.md'], skipped: [], capped: false } }));
+    assert.ok(data.includes('- Python data files: 365 root-level and data files were copied beside the modules, so reads beside the code find them.'));
+    assert.ok(reachSection(python({}, { dataFilesCopied: { files: 1, entries: ['a'], skipped: [], capped: true } })).includes('- Python data files: 1 root-level and data file was copied beside the modules, so reads beside the code find them (stopped at the cap).'));
+    assert.ok(!reachSection(python({}, { dataFilesCopied: { files: 0, entries: [], skipped: ['x'], capped: false } })).some((l) => l.startsWith('- Python data files')));
+    // mkdocs, 2026-11-30: the probe finding is kept and the fuzz proofs fold into it, so there is alsoThrough and no fuzz.
+    assert.equal(alsoThroughText({ id: 'UNSAFE_DESERIALIZATION@py:deserialization', alsoThrough: [{ function: 'mkdocs.utils.yaml_load', root: 'mkdocs/utils/yaml.py:yaml_load' }] }, codeSpan), 'The same defect was also reached through `mkdocs.utils.yaml_load`. It is listed once.');
+  });
 });
