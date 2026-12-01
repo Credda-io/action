@@ -1,13 +1,13 @@
 {
   "_": "Written by core/scripts/pack-engine.mjs. Do not edit by hand: the digests below are what every customer runner checks downloaded code against, and a hand-edited value is either an outage or a hole. Re-pack instead.",
-  "version": "v0.1.29",
+  "version": "v0.1.30",
   "entry": "reef.mjs",
   "archive": {
-    "bytes": 2856929,
-    "sha256": "f3e57b2ee06fcc9c41199839e82a8a38acacc13b4b394934d6a729a5a0c360d0"
+    "bytes": 2856922,
+    "sha256": "7b4612437ac92b8e06837922a641bd76af995ba278544b3fde27133fd9798f39"
   },
   "files": {
-    "reef.mjs": "cde1cfa5a054ee11d9081e708463b9604887eb0bad61a227e3d5f01a8a9afe45",
+    "reef.mjs": "895f93be8e0078de86a57ae0c27858589efeec298456e07d98148c0929de2d47",
     "Dockerfile": "de1176b5360e4a93b8ce9cbfde091d0efe3537191d30ced3c6bbdd767c511880",
     "metering.mjs": "fe360ec850e7900376f9d97ae8468d9a3aef0fbfa57261c45cb394ad83304484",
     "sql/002_jobs.sql": "1cefe923d708dbe59ccdc64a0c84b691212eaa4db6907dc8f1f7fef8de63a6ce",
