@@ -147,8 +147,18 @@ patterns, when the CLI's unproven tier is on, are written to a separate
 `unproven.sarif` that this action does not upload. Set `upload-sarif: 'false'`
 to keep the findings on the job summary only.
 
+On a **private** repository, GitHub accepts code scanning uploads only when
+GitHub Code Security is enabled for it: "For private and internal repositories,
+code scanning is available when GitHub Code Security features are enabled for
+the repository"
+([GitHub docs](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github)).
+GitHub Code Security is a paid product on the GitHub Team and Enterprise plans.
+Without it the upload is refused, the job still passes, and the proven findings
+stay on the job summary. Set `upload-sarif: 'false'` to skip the upload.
+
 ```yaml
 on:
+  pull_request:          # check every pull request before it merges
   push:
     branches: [main]
   schedule:
