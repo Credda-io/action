@@ -196,6 +196,19 @@ describe('the Fixes summary', () => {
     assert.match(text, /\*\*FIX_REJECTED\*\* MEMORY_EXHAUSTION.*Stopped at declined/);
   });
 
+  it('lists a decline of a proven finding as a failure, and counts it when the engine does (core#232)', () => {
+    const { result, out } = fixture('model');
+    // The fixture predates core#232: rewrite its decline into the newer engine's shape.
+    const attempts = result.fixes.attempts.map((a) => (a.stoppedAt === 'declined' ? { ...a, status: 'DECLINED_PROVEN', stoppedAt: undefined } : a));
+    const fixes = { ...result.fixes, attempts, counts: { ...result.fixes.counts, rejected: 0, declinedProven: 1 } };
+    const { usable, broken } = provenFixes(fixes, out);
+    const text = fixesSummary({ fixes, usable, broken, delivery: new Map(), openPullRequest: false, patchDir: '/runner/fixes', baseRefusal: '' });
+    assert.match(text, /\*\*DECLINED_PROVEN\*\* MEMORY_EXHAUSTION.*declined to patch a finding the exploit proved/);
+    assert.match(text, /0 rejected, 1 declined a proven finding, 0 not attempted/);
+    const old = fixesSummary({ fixes: result.fixes, usable, broken, delivery: new Map(), openPullRequest: false, patchDir: '/runner/fixes', baseRefusal: '' });
+    assert.doesNotMatch(old, /declined a proven finding/);
+  });
+
   it('names the gate that stopped a rejected patch', () => {
     const { result, out } = fixture('broke');
     const { usable } = provenFixes(result.fixes, out);
