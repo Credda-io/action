@@ -7,8 +7,9 @@ body:
       value: |
         ## Read this part first. It is not boilerplate.
 
-        **Credda is handed a bug report. Almost everything it can establish is
-        decided by what that report contains**, and the most common reason a run
+        **In investigate and triage mode, Credda is handed a bug report. Almost
+        everything it can establish there is decided by what that report
+        contains**, and the most common reason such a run
         comes back with nothing useful is that the report it was given had no
         readable claim in it.
 
@@ -28,6 +29,10 @@ body:
 
         None of which is a reason not to file. A run that established the wrong
         thing from a report that *did* carry a claim is exactly what we want.
+
+        A security, discover or sweep run is not handed a report. If one of
+        those findings was wrong, pick that option below, write n/a in the two
+        report fields, and describe the finding in its own field.
   - type: dropdown
     id: what
     attributes:
@@ -38,6 +43,7 @@ body:
         - It established nothing from a report that does carry a claim
         - It named the wrong cause for a failure it did reproduce
         - It posted a comment when it should have stayed quiet, or the reverse
+        - A security, discover or sweep finding was wrong
     validations:
       required: true
   - type: textarea
@@ -73,6 +79,17 @@ body:
         //=> '-'
     validations:
       required: true
+  - type: textarea
+    id: finding
+    attributes:
+      label: The security, discover or sweep finding that was wrong
+      description: >
+        Only for those modes. The finding as the job summary or code scanning
+        alert showed it, including the exploit or program it carried, and the
+        file and function it named.
+      render: markdown
+    validations:
+      required: false
   - type: textarea
     id: report
     attributes:

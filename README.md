@@ -83,11 +83,10 @@ Actions minutes are the other cost, and `investigate` spends more of them than
 | `investigate` (default) | a label | a runner, Docker, an install of your repository, minutes | a reproduction report |
 | `triage` | an issue being opened | one download and one Node process, seconds | a short note saying what Credda could not use in the report -- **or nothing** |
 
-`discover` is the one that does not wait to be asked, and it is what Credda is
-for: it reads your repository and reports defects nobody reported. The other two
-both start from an issue somebody filed.
+`security`, `discover` and `sweep` run on a push or a schedule and need nobody
+to file anything. `investigate` and `triage` start from an issue.
 
-It **runs none of your code**. It reads source and reports what it found; it
+`discover` **runs none of your code**. It reads source and reports what it found; it
 starts no container, installs nothing from your repository, makes no model call
 and needs no API key. Some of what it finds is settled by reading -- a function
 that calls what its siblings guard, a declaration the code beside it
@@ -648,14 +647,13 @@ the engine, not for a token -- and `id-token: write` is not needed:
 ```yaml
 - uses: Credda-io/action@v1
   with:
-    engine-archive: /opt/credda/engine-v0.1.1.tar.gz
+    engine-archive: /opt/credda/engine-vX.Y.Z.tar.gz
 ```
 
 The path is read on the runner, so getting the file there is your step, not
 ours: a checkout, an `actions/cache` restore, an `aws s3 cp`, whatever you
 already use. The version in the file name has to be the one the tag you pinned
-expects -- `engine.lock.json` in this repository names it, and today it is
-`v0.1.1`.
+expects. `engine.lock.json` on the tag you pin names it.
 
 The mirrored copy is verified against the **same** digest in the same
 `engine.lock.json`, so this removes the availability dependency and weakens
@@ -821,7 +819,7 @@ If you have pinned either input explicitly, nothing here affects you.
 | `stated-findings` | discover, sweep | In `discover`, findings settled by reading. In `sweep`, the count of candidates that reached a verified change -- the run's real yield. |
 | `investigation-id` | investigate | The investigation id, for `credda inspect` / `credda report`. |
 | `outcome` | investigate | Terminal outcome, e.g. `REPRODUCED_AND_DIAGNOSED` or `NO_RUNNABLE_CHECK`. |
-| `established` | investigate | Whether the run established anything about the repository. |
+| `established` | investigate, sweep | In `investigate`, whether the run established anything about the repository. In `sweep`, `true` when at least one candidate reached a verified change. |
 | `report-path` | investigate | Absolute path of the Markdown report on the runner. |
 | `pull-request-opened` | investigate | Whether this run had a verified fix to deliver and went on to deliver it. `false` whenever `open-pull-request` is off, and `false` when it is on and the run produced no verified fix. Both are correct outcomes. It is written *before* the push, so on a job that did not succeed, read the step rather than this. |
 | `triage-outcome` | triage | `COMMENT` when Credda had something specific to ask for, `SILENT` when it correctly had nothing to say. Both are successes. |
@@ -830,26 +828,30 @@ If you have pinned either input explicitly, nothing here affects you.
 
 ## What it needs, and what it refuses
 
-- **A Linux runner with Docker** (`ubuntu-latest` is both), in `investigate`
-  mode. Repository code executes only inside Credda's sandbox, which has its
-  network removed before anything from the repository runs. The action refuses
-  the docker plane on a runner that cannot provide it rather than degrading to
-  host execution. `triage` mode runs no repository code at all, so it does not
-  ask for that and the check is skipped for it.
+- **A Linux runner with Docker** (`ubuntu-latest` is both), in `investigate`,
+  `sweep` and `security` mode. In `investigate` and `sweep`, repository code
+  executes only inside Credda's sandbox, which has its network removed before
+  anything from the repository runs. Security mode runs every probe in a
+  container with no network. The action refuses a non-Linux runner for the
+  docker plane in `investigate`, and for every `security` run, rather than
+  degrading to host execution. `triage` and `discover` run no repository code
+  at all, so they do not ask for that and the check is skipped for them.
 - **Least privilege, with one addition that is called out rather than folded
-  in.** `contents: read`, `issues: write`, and `id-token: write`, nothing else.
-  Not `contents: write` and not `pull-requests: write`: on a default install
+  in.** The `investigate` install needs `contents: read`, `issues: write` and
+  `id-token: write`, nothing else. Security mode needs `contents: read`,
+  `id-token: write` and `security-events: write`, the last for the code
+  scanning upload. Not `contents: write` and not `pull-requests: write`: on a default install
   this launcher creates no branch, pushes no commit and opens no pull request,
   so it asks for neither, and the token it holds cannot write to your
   repository whatever happens inside the engine. Those two scopes are needed
   only by the opt-in `open-pull-request` feature, which is off unless you turn
-  it on and which is documented in *Opening a pull request* below. The third line is the
+  it on and which is documented in *Opening a pull request* below. `id-token: write` is the
   price of the engine no longer being published in this repository; it lets the
   job mint a token saying which repository it is and grants no access to
   anything of yours. See *Why `id-token: write`* above,
   including how to drop it entirely by mirroring the artifact. If a fork of this
-  workflow asks for more than these three, that is the fork's decision and not
-  this action's requirement.
+  workflow asks for more than its mode needs, that is the fork's decision and
+  not this action's requirement.
 - **The issue text is treated as hostile.** It is read from the event JSON,
   written to a file, and passed by file name everywhere: `@file` into the CLI,
   `--body-file` into the comment. It is never interpolated into a shell, and
@@ -1159,10 +1161,10 @@ hypothesis as unconfirmed. Do not read the heading as a promise.
 Reruns post a fresh comment: remove and re-add the label to run again after a
 push.
 
-## Receipts, and the one thing a licence buys
+## Receipts, and what a licence buys
 
-The action reports **one receipt per run**, to
-`https://backend.credda.io/v1/runs`. **This is on by default**, and it is
+`investigate`, `triage` and `security` runs each report **one receipt**, to
+`https://backend.credda.io/v1/runs`. `discover` and `sweep` report none. **This is on by default**, and it is
 what the run count and the licence check are made of. On a private repository,
 add your licence:
 
@@ -1184,8 +1186,7 @@ with:
    the metering endpoint, which still fails open in every direction.
 
 **Public repositories are unchanged in every respect.** They are never asked for
-a licence by either endpoint, and reproductions stay free everywhere with no
-signup. That is not a policy applied on trust: the engine endpoint reads
+a licence by either endpoint, and every mode runs on them with no signup. That is not a policy applied on trust: the engine endpoint reads
 `repository_visibility` out of a claim GitHub signed.
 
 ### Exactly what is sent
@@ -1255,15 +1256,15 @@ failure -- unreachable, hung, malformed, 500, 402 -- is treated as "carry on".
 The whole of the reporting function in `run.mjs` sits inside one `try` whose
 `catch` returns null, and every caller reads null as "carry on".
 
-A licence changes exactly one thing: a **decline reply on a private
-repository**. Reproductions are free on every repository and are never gated.
-Public repositories are never asked for a licence. If the endpoint is
+A licence does two things on a private repository: it lets the engine be
+fetched at all, and it enables **decline replies**. Public repositories need no
+licence and are never asked for one. If the metering endpoint is
 unreachable, hung, or answers something unexpected, the reply is posted anyway.
 
 ## Timing
 
-Both modes first fetch and verify the engine: one request, an archive of about
-1.9 MB, hashed in memory. On a hosted runner that is seconds, and it is paid on
+Every mode first fetches and verifies the engine: one request, an archive of
+about 2.9 MB at v0.1.30, hashed in memory. On a hosted runner that is seconds, and it is paid on
 every job -- the runner is fresh each time, so nothing about it is cached
 between runs.
 
@@ -1345,11 +1346,13 @@ package.json               not installed from, and there is no lockfile because
                            string that names both this action and its engine.
 README.md                  this file
 CHANGELOG.md               behaviour changes a workflow author needs to know about
-SYNC.md                    how a release is cut and verified
+SYNC.md                    why the release procedure lives in the private engine
+                           repository
 LICENSE                    Apache-2.0
 .gitignore                 one line: `node_modules/`, which nothing here creates
-.github/workflows/ci.yml   the two jobs below, on every pull request: what can be
-                           proved with no engine, no network and no customer
+.github/workflows/ci.yml   three jobs on every pull request and push to main: the
+                           two checks below and the node --test suites. What can
+                           be proved with no engine, no network and no customer
 .github/workflows/smoke.yml  asks the real endpoint for the real artifact with a
                            real OIDC token and checks the bytes against the
                            lockfile -- the one claim a laptop cannot prove
@@ -1414,9 +1417,8 @@ no build step, and nothing here is compiled before it runs.
 agent prompts as plain string literals -- was published in a public repository.
 Minifying does not help: a string literal survives it.
 
-The engine source lives in a separate, private repository. `SYNC.md` records how
-the artifact and its lockfile are regenerated; one command writes both, so they
-cannot be released out of step with each other.
+The engine source lives in a separate, private repository. The artifact and its
+lockfile are regenerated there; `SYNC.md` says why.
 
 ## Licence
 

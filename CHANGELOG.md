@@ -1,7 +1,7 @@
 # Changelog
 
-Behaviour changes a workflow author needs to know about. Engine releases and
-their numbers are recorded in `SYNC.md` and the release notes of each tag.
+Behaviour changes a workflow author needs to know about. Engine versions are
+recorded in `engine.lock.json` and the release notes of each tag.
 
 ## Unreleased
 

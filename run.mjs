@@ -41,17 +41,18 @@
 // careful is to never let the body near a shell at all: this script reads it
 // out of the event JSON with Node, writes it to a file, and hands the CLI the
 // FILE NAME. The comment step posts with --body-file for the same reason, and
-// because shells truncate multi-line arguments. Both modes below follow that
-// shape; neither has an exception.
+// because shells truncate multi-line arguments. Every mode below that reads an
+// issue follows that shape; none has an exception.
 //
-// TWO MODES, ONE RUNNER, AND WHY THEY ARE NOT TWO SCRIPTS. `investigate` is the
-// labelled path: a maintainer asks for a reproduction and gets a report.
+// FIVE MODES, ONE RUNNER, AND WHY THEY ARE NOT FIVE SCRIPTS. `investigate` is
+// the labelled path: a maintainer asks for a reproduction and gets a report.
 // `triage` is the opened path: no sandbox, no install of the repository under
 // test, no model call, no network -- it reads the report and either says what
-// Credda could not use in it or says nothing at all. They share the event
-// parsing, the untrusted-text handling, the comment gate and the posting shape,
-// and every one of those is a thing that must not come to have two answers. The
-// parts that differ are two functions.
+// Credda could not use in it or says nothing at all. investigate and triage
+// share the issue parsing, the untrusted-text handling, the comment gate and
+// the posting shape, and every one of those is a thing that must not come to
+// have two answers. discover, security and sweep (sweep.mjs) run on a push with
+// no issue event. Each mode is one function.
 //
 // WHAT A FAILED INVESTIGATION MEANS HERE. `credda investigate` exits non-zero
 // for outcomes that are not successes, and those runs still produce the
@@ -77,7 +78,8 @@
 // job. Anything else out of that command is Credda broken, and then nothing
 // is posted.
 //
-// METERING IS ADVISORY AND CANNOT BREAK THE JOB. One receipt per run, reported
+// METERING IS ADVISORY AND CANNOT BREAK THE JOB. investigate, triage and
+// security report one receipt per run; discover and sweep report none. Reported
 // through the metering client, which is documented to fail open inside a
 // bounded race and never to throw. The receipt goes to the endpoint the action
 // defaults to; a caller who sets `metering-url` to the empty string gets no
@@ -224,12 +226,13 @@ if (!existsSync(creddaBundle)) {
  * THE EVENT, AND WHY IT IS NO LONGER MANDATORY.
  *
  * `investigate` and `triage` both start from an issue, so this used to be read
- * unconditionally at load: no GITHUB_EVENT_PATH meant no job. `discover` starts
- * from the repository and runs on push, where the payload has no issue in it
- * and may not be present at all -- so demanding one here refused the mode
- * before its first line ran.
+ * unconditionally at load: no GITHUB_EVENT_PATH meant no job. `discover`,
+ * `security` and `sweep` start from the repository and run on push, where the
+ * payload has no issue in it and may not be present at all -- so demanding one
+ * here refused those modes before their first line ran.
  *
- * The demand moves to the two modes that actually have the requirement. It is
+ * The demand moves to investigate and triage, the two modes that actually have
+ * the requirement. It is
  * still a hard failure for them: an investigate job with no event is broken,
  * and guessing would be worse than stopping.
  */
@@ -516,9 +519,10 @@ async function meter(outcome) {
 /**
  * Whether a decline reply may be posted, given what metering said.
  *
- * Reproductions are free everywhere, decline replies are free on public
- * repositories and paid on private ones. This is the only place in the Action
- * where a licence changes behaviour, and it fails open in every direction -- no
+ * On a private repository the engine endpoint already refused to serve the
+ * engine without a licence. Within run.mjs, this is the only licence check:
+ * decline replies are free on public repositories and need a licence on
+ * private ones. It fails open in every direction -- no
  * decision, an unreachable endpoint, a malformed answer and an opt-out all end
  * up here as `true`.
  */
@@ -582,8 +586,9 @@ async function investigate() {
 
   console.log(`Investigation ${result.investigationId} reached ${result.outcome}`);
 
-  // Reproductions are free on every repository, so the receipt is reported and
-  // the entitlement is deliberately not consulted here.
+  // On a private repository the engine endpoint already refused to serve the
+  // engine without a licence, so the receipt is reported and the entitlement is
+  // deliberately not consulted here.
   await meter(result.outcome);
 
   /*
@@ -867,12 +872,12 @@ function footer() {
 /* -------------------------------- discover -------------------------------- */
 
 /**
- * The mode that does not wait to be asked.
+ * Reports what nobody filed.
  *
  * `investigate` and `triage` both start from an issue somebody filed. This one
- * starts from the repository: it reads a checkout and reports the defects
- * nobody reported. That is the thing Credda is for, and until this existed the
- * only way to reach the finders was to run the CLI by hand on a laptop.
+ * starts from the repository, as security and sweep do: it reads a checkout and
+ * reports the defects nobody reported. Until this existed the only way to reach
+ * the finders was to run the CLI by hand on a laptop.
  *
  * ## WHY IT IS AS CHEAP AS TRIAGE, NOT AS EXPENSIVE AS INVESTIGATE
  *

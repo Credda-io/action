@@ -189,9 +189,7 @@ export const DEFAULT_ENGINE_URL = 'https://backend.credda.io/v1/engine';
  * binds the token to a service permitted to accept it, not an allowlist here.
  *
  * Returns the refusal message, or `null` when the URL is acceptable. Split out
- * from `main` so it can be exercised directly; this repository has no test
- * runner yet, and a security control that cannot be called in isolation is one
- * nobody checks.
+ * from `main` so it can be exercised directly. No test calls it yet.
  */
 export function engineUrlRefusal(endpoint) {
   let parsed;
@@ -210,7 +208,7 @@ export function engineUrlRefusal(endpoint) {
   return null;
 }
 
-/** Largest archive accepted, in bytes. The real one is about a megabyte. */
+/** Largest archive accepted, in bytes. The real one is under 3 MB at v0.1.30. */
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 
 /** Per-attempt timeout for the download, in milliseconds. */
