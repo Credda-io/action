@@ -314,6 +314,27 @@ inputs:
       pull-requests: write in your workflow's permissions. Never posts on a pull
       request from a fork. Ignored by the other modes.
     default: "false"
+  ci-verdict:
+    # Any mode, and off by default. Reads the jobs of THIS workflow run from
+    # GitHub's API and labels each one that finished without passing: "CI, not
+    # the code" when a ci-verdict rule matched (GitHub's own conclusion, or a
+    # failing step whose name matched a setup pattern), and "no verdict" when
+    # no rule matched or the jobs could not be read. Every row cites the
+    # conclusion value, or the step, rule and pattern, it rests on. A step whose
+    # name also names tests is never labelled CI by its name. ci-verdict's precision has not
+    # been measured on labelled real runs. Writes to the job summary only.
+    # Never comments, never reruns, never fails the job.
+    #
+    # It needs `actions: read` in YOUR workflow's `permissions:` block when that
+    # block is set. Jobs still running when the step runs are not labelled, so
+    # put this action in a job that `needs:` the jobs you want read.
+    description: >-
+      Label each failed job of this workflow run "CI, not the code" or "no
+      verdict", using ci-verdict on GitHub's job data, and write the table, with
+      the evidence for each label, to the job summary. Nothing is rerun, so no
+      label is proven, and ci-verdict's precision has not been measured on
+      labelled real runs. Needs actions: read. Never fails the job.
+    default: "false"
   max-files:
     # Discover and sweep mode. The walk is over a customer's whole checkout and a
     # monorepo can be very large, so there is a cap; the engine has its own
@@ -530,7 +551,8 @@ inputs:
     # off, nothing pushes, and this token posts one comment.
     description: >-
       Token for the report comment, for security mode's pr-comment when it is
-      on, and -- only when open-pull-request is on -- for the gh calls that open
+      on, for reading this run's jobs when ci-verdict is on, and -- only when
+      open-pull-request is on -- for the gh calls that open
       the proposal. The branch itself is pushed with
       the credential actions/checkout persisted, not with this value.
     default: ${{ github.token }}
@@ -1079,3 +1101,18 @@ runs:
         CREDDA_SECURITY_JSON: ${{ steps.credda.outputs.security-json-path }}
         CREDDA_FIX_DELIVERY: ${{ steps.credda.outputs.fix-delivery-path }}
       run: node "$GITHUB_ACTION_PATH/integrate.mjs" jira
+
+    # LAST, OFF UNLESS YOU ASK, AND `always()` so a failed Credda step does not
+    # hide it: it reads the other jobs of this run, not anything Credda produced,
+    # and the later it runs the more of them have finished. It talks only to
+    # GitHub's API with your token and writes only to the job summary.
+    # `ci-verdict.mjs` exits 0 on every path and continue-on-error covers a crash
+    # of Node itself.
+    - name: Label failed jobs with ci-verdict
+      if: always() && inputs.ci-verdict == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        CREDDA_CI_VERDICT: ${{ inputs.ci-verdict }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: node "$GITHUB_ACTION_PATH/ci-verdict.mjs"

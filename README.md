@@ -802,6 +802,7 @@ trigger.
 | `fix` | `'false'` | **Security mode only, opt-in.** Asks your own model for a patch per proven finding class and keeps only a patch the check-fix gates prove. Needs a model key. With `open-pull-request` on, opens a pull request for each fix the gates proved. See *Proposing fixes*. |
 | `keep-report` | `'false'` | **Security mode only, opt-in.** Copies `security.json`, `security.md` and the SARIF files to the directory in `security-report-path`, for your own `actions/upload-artifact` step. They hold the exploit programs. See *Keeping the report*. |
 | `pr-comment` | `'false'` | **Security mode only, opt-in.** On a `pull_request` event, keeps one comment on the pull request listing only proven findings, edited in place on each run. Posts nothing when nothing is proven and there is no earlier comment. Needs `pull-requests: write`. Never posts on a pull request from a fork. See *One comment on the pull request*. |
+| `ci-verdict` | `'false'` | **Any mode, opt-in.** Labels each failed job of this workflow run as `CI, not the code` or `no verdict`, using [ci-verdict](https://github.com/Credda-io/ci-verdict) on GitHub's job data, and writes the table to the job summary. Each row cites the evidence it rests on. Nothing is rerun, so no label is proven. **ci-verdict's precision has not been measured on labelled real runs.** Needs `actions: read`. Never comments and never fails the job. See *Labelling failed jobs*. |
 | `max-files` | `'4000'` | In `discover` and `sweep` mode, the most source files to read. Ignored by the other modes. |
 | `max-candidates` | `'3'` | **Sweep mode only.** The most discovered candidates one sweep reproduces and proposes -- a hard cap on the pull requests a single run can open. Never unbounded. |
 | `label` | `credda` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The first entry is the one Credda names when it invites a maintainer to apply a label. In triage mode, the labels Credda stays quiet for. The old CodeReef label, `codereef`, is still accepted wherever `credda` is, with a deprecation warning; see [If your issues use the `codereef` label](#if-your-issues-use-the-codereef-label). |
@@ -810,7 +811,7 @@ trigger.
 | `model-base-url` | `''` | Optional. Base URL of your own OpenAI-compatible endpoint, such as a vLLM server. See *Using your own model*. |
 | `model-api-key` | `''` | Optional. Key for that endpoint. Required when either other `model-` input is set. Pass a secret. |
 | `model-name` | `''` | Optional. Model id the endpoint serves. Empty uses `qwen/qwen2.5-coder-32b-instruct`. |
-| `github-token` | `${{ github.token }}` | Posts the report comment, posts or edits security mode's `pr-comment` when that is on, and -- only when `open-pull-request` is on -- makes the `gh` calls that open the proposal. The branch itself is pushed with the credential `actions/checkout` persisted, not with this value, so passing your own token here changes who opens the pull request and not who pushes the branch. |
+| `github-token` | `${{ github.token }}` | Posts the report comment, posts or edits security mode's `pr-comment` when that is on, reads this run's jobs when `ci-verdict` is on, and -- only when `open-pull-request` is on -- makes the `gh` calls that open the proposal. The branch itself is pushed with the credential `actions/checkout` persisted, not with this value, so passing your own token here changes who opens the pull request and not who pushes the branch. |
 | `comment` | `'true'` | `true` comments when something was established, `always` comments regardless, `false` never. |
 | `open-pull-request` | `'false'` | **Opt-in, off by default.** `true` commits a *verified* fix to a branch and opens a pull request. Requires you to grant `contents: write` and `pull-requests: write` on your own `GITHUB_TOKEN`. A run that did not produce a verified fix opens nothing. See *Opening a pull request*. |
 | `notify-url` | `''` | **Opt-in, off by default.** A URL to POST the run's facts to when it established something or stated a finding. A `hooks.slack.com` URL gets one sentence in Slack's `{text}` shape. Sent from your runner to your URL; nothing reaches Credda, and the report itself is never sent. A failure cannot fail your job. See *Notifying a channel*. |
@@ -1176,6 +1177,65 @@ nothing. When `notify-url` is empty the step is skipped and says nothing at all.
 refusal, a hang or a 500 is one line in the log naming the status or the error,
 and the job stays whatever colour the steps before it made it.
 
+### Labelling failed jobs
+
+**Off by default, in any mode.** With `ci-verdict: 'true'`, a last step reads
+the jobs of the same workflow run from GitHub's API and writes one table to the
+job summary. Each job that finished without passing gets one label:
+
+- `CI, not the code`: a [ci-verdict](https://github.com/Credda-io/ci-verdict)
+  rule matched. Either GitHub's own job conclusion decided (`cancelled`,
+  `timed_out`, `action_required`), or the failing step's name matched one of
+  ci-verdict's setup patterns, such as a checkout, an install or a cache. The
+  second is a heuristic.
+- `no verdict`: no rule matched, or the jobs could not be read. It is not a
+  claim that the code is at fault, and not a claim that it is not.
+
+**Every label cites its evidence.** The table has an Evidence column. A row
+labelled by GitHub's conclusion shows that value and the rule, for example
+`job conclusion: cancelled; rule: JOB_CANCELLED`. A row labelled by a step
+shows the step's name, the rule and the exact pattern that matched, for example
+`failing step: Install dependencies; rule: FAILING_STEP_IS_INFRASTRUCTURE
+(heuristic), pattern: /^install (the )?(dependencies|...)\b/i`. A `no verdict`
+row shows the conclusion, the failing step and `no rule matched`.
+
+**A step named for tests is never labelled CI by its name.** If the failing
+step's name also names tests (`tests`, `spec`, `pytest`, `jest` and similar),
+its name is not used as evidence, even when it matches a setup pattern. So
+`Checkout flow tests` or `Login tests` get `no verdict`, and the Evidence column
+says which pattern matched and why it was not applied. The conclusion rule is
+separate: a test job that GitHub concluded as `timed_out` is labelled CI by
+that value, and the row says a test that hangs also times out.
+
+**ci-verdict's precision is not measured.** Nobody has scored its labels
+against a labelled set of real runs. Its own README says so, under "Has any of
+this been measured? No". The conclusion rule reads back a value GitHub
+documents. The step-name rule is a heuristic with no measured error rate.
+
+```yaml
+permissions:
+  actions: read          # to read this run's jobs
+  # ...plus whatever your Credda job already needs
+jobs:
+  credda:
+    needs: [test]        # the jobs you want labelled
+    if: always()         # run even when they failed
+    steps:
+      - uses: Credda-io/action@v1
+        with:
+          ci-verdict: 'true'
+```
+
+**What it does not do.** It downloads no log and reruns nothing, so no label is
+a proven result. Jobs still running when the step reads the list, its own
+job included, are not labelled, which is why the job above `needs:` the others.
+It reads at most 1,000 jobs, and says so on the summary when it reached that
+cap. It never comments, never changes the job result, and a refused request is
+one line in the summary. Without a `permissions:` block, whether the token can
+read the jobs depends on your repository's or organization's default token
+permissions, so set `actions: read` as above. The decisions are ci-verdict's own code, vendored
+unchanged under `vendor/ci-verdict/`; `SYNC.md` names the commit.
+
 ## How it fails
 
 Every failure below names its own cause on the first line of the annotation,
@@ -1394,6 +1454,13 @@ integrate.mjs              delivers proven findings to Slack, Linear or Jira, on
                            destination per step. Reached only when that
                            destination's inputs are set; it masks each secret and
                            never fails the job
+ci-verdict.mjs             labels each failed job of this run from GitHub's job
+                           data and writes the table to the job summary.
+                           Reached only when ci-verdict is on; it never comments
+                           and never fails the job
+vendor/ci-verdict/         attribution.js and payload.js, compiled unchanged from
+                           Credda-io/ci-verdict. Imported by ci-verdict.mjs;
+                           SYNC.md names the commit and the digests
 notify.mjs                 POSTs the run's facts to the URL in notify-url, from the
                            customer's runner. Reached only when that input is set;
                            it never opens the report and never fails the job
@@ -1445,6 +1512,9 @@ test/fake-fetch.mjs        loaded only by that test with `--import`: sends each
                            summary line per class, and hostile text in
                            security.json, with run.mjs run against a stand-in
                            engine. No network; `node --test` runs it
+.github/ci-verdict.test.mjs  node:test over ci-verdict.mjs against a fake GitHub
+                           API, and over the script itself against a local
+                           server. No network; `node --test` runs it
 .github/pr-comment.test.mjs  node:test over pr-comment.mjs against a fake GitHub
                            API, and over run.mjs with pr-comment on against a
                            local server. No network; `node --test` runs it
@@ -1476,7 +1546,9 @@ That is the whole repository, and it is checked rather than asserted:
 `.github/check-shipped.mjs` compares that listing against `git ls-files` in both
 directions, so a file added here without a line above, or a line above naming a
 path that no longer exists, fails CI. There is no `node_modules`, no lockfile,
-no build step, and nothing here is compiled before it runs.
+no build step, and nothing here is compiled before it runs. The one exception
+is `vendor/ci-verdict/`: two files compiled from ci-verdict's TypeScript in its
+own repository and committed exactly as `tsc` wrote them.
 
 **There is no engine here, and that is the point.** It used to be committed as
 `bundle/reef.mjs`, which meant the engine -- 27,957 unminified lines with the
