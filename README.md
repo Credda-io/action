@@ -86,7 +86,7 @@ Actions minutes are the other cost, and `investigate` spends more of them than
 `security`, `discover` and `sweep` run on a push or a schedule and need nobody
 to file anything. `investigate` and `triage` start from an issue.
 
-It **runs none of your code**. It reads source and reports what it found; it
+`discover` **runs none of your code**. It reads source and reports what it found; it
 starts no container, installs nothing from your repository, makes no model call
 and needs no API key. Some of what it finds is settled by reading -- a function
 that calls what its siblings guard, a declaration the code beside it
@@ -838,13 +838,14 @@ If you have pinned either input explicitly, nothing here affects you.
   at all, so they do not ask for that and the check is skipped for them.
 - **Least privilege, with one addition that is called out rather than folded
   in.** The `investigate` install needs `contents: read`, `issues: write` and
-  `id-token: write`, nothing else. Security mode adds `security-events: write`
-  for the code scanning upload. Not `contents: write` and not `pull-requests: write`: on a default install
+  `id-token: write`, nothing else. Security mode needs `contents: read`,
+  `id-token: write` and `security-events: write`, the last for the code
+  scanning upload. Not `contents: write` and not `pull-requests: write`: on a default install
   this launcher creates no branch, pushes no commit and opens no pull request,
   so it asks for neither, and the token it holds cannot write to your
   repository whatever happens inside the engine. Those two scopes are needed
   only by the opt-in `open-pull-request` feature, which is off unless you turn
-  it on and which is documented in *Opening a pull request* below. The third line is the
+  it on and which is documented in *Opening a pull request* below. `id-token: write` is the
   price of the engine no longer being published in this repository; it lets the
   job mint a token saying which repository it is and grants no access to
   anything of yours. See *Why `id-token: write`* above,
@@ -1257,7 +1258,7 @@ The whole of the reporting function in `run.mjs` sits inside one `try` whose
 
 A licence does two things on a private repository: it lets the engine be
 fetched at all, and it enables **decline replies**. Public repositories need no
-licence and are never asked for one. If the endpoint is
+licence and are never asked for one. If the metering endpoint is
 unreachable, hung, or answers something unexpected, the reply is posted anyway.
 
 ## Timing

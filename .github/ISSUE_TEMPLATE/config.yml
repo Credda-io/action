@@ -9,13 +9,14 @@ contact_links:
     url: https://github.com/Credda-io/action/blob/main/action.yml
     about: >
       investigate needs contents read, issues write and id-token write. Security
-      mode adds security-events write for the code scanning upload. `open-pull-request` is
+      mode needs contents read, id-token write and security-events write.
+      `open-pull-request` is
       opt-in and off by default, and turning it on means granting contents write
       and pull-requests write on your own token, in your own workflow.
   - name: What Credda is
     url: https://credda.io
     about: >
-      Cybersecurity and QA for the agentic era. In your own CI, Credda tries to
-      exploit your code in a no-network sandbox and reports only what it proved.
+      Cybersecurity and QA for the agentic era. In security mode, Credda runs in
+      your own CI, tries to exploit your code in a no-network sandbox and reports only what it proved.
       Other modes discover, triage and reproduce issues. It proposes; it never
       merges.
