@@ -17,7 +17,18 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { CAVEAT, LABEL_CI, LABEL_NO_CAUSE, LABEL_NO_VERDICT, labelJob, readJobs, runCiVerdict, summaryFor } from '../ci-verdict.mjs';
+import {
+  CAVEAT,
+  LABEL_CI,
+  LABEL_NO_VERDICT,
+  STEP_PATTERNS,
+  evidenceFor,
+  labelJob,
+  readJobs,
+  runCiVerdict,
+  summaryFor,
+} from '../ci-verdict.mjs';
+import { classifyFailingStep, classifyFailureLog } from '../vendor/ci-verdict/attribution.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -59,14 +70,16 @@ describe('labelJob', () => {
     const row = labelJob(job('unit (node 24)', 'cancelled'));
     assert.equal(row.label, LABEL_CI);
     assert.equal(row.layer, 'documented');
-    assert.equal(row.reason, 'JOB_CANCELLED');
-    assert.equal(row.evidence, 'cancelled');
+    assert.equal(row.rule, 'JOB_CANCELLED');
+    assert.equal(row.conclusion, 'cancelled');
+    assert.equal(evidenceFor(row), "job conclusion: cancelled; rule: JOB\\_CANCELLED (GitHub's documented conclusion values)");
   });
 
   it('a timed-out job is CI, decided by GitHub\'s documented conclusion', () => {
     const row = labelJob(job('deploy', 'timed_out'));
     assert.equal(row.label, LABEL_CI);
-    assert.equal(row.reason, 'JOB_TIMED_OUT');
+    assert.equal(row.rule, 'JOB_TIMED_OUT');
+    assert.match(evidenceFor(row), /^job conclusion: timed\\_out; rule: JOB\\_TIMED\\_OUT /);
     assert.match(row.why, /a test that hangs also times out/);
   });
 
@@ -79,20 +92,99 @@ describe('labelJob', () => {
     }
   });
 
-  it('a failed setup step is CI, and says the heuristic decided', () => {
+  it('a failed setup step is CI, and cites the step, the rule and the pattern that matched', () => {
     const row = labelJob(job('e2e', 'failure', [step('Install dependencies', 'failure')]));
     assert.equal(row.label, LABEL_CI);
     assert.equal(row.layer, 'heuristic');
-    assert.equal(row.reason, 'FAILING_STEP_IS_INFRASTRUCTURE');
-    assert.equal(row.evidence, 'Install dependencies');
+    assert.equal(row.rule, 'FAILING_STEP_IS_INFRASTRUCTURE');
+    assert.equal(row.step, 'Install dependencies');
+    assert.equal(row.pattern, '/^install (the )?(dependencies|deps|packages|toolchain|requirements)\\b/i');
+    const evidence = evidenceFor(row);
+    assert.ok(evidence.startsWith('job conclusion: failure; failing step: Install dependencies; rule: FAILING\\_STEP\\_IS\\_INFRASTRUCTURE (heuristic), pattern: '));
+    assert.ok(evidence.includes('\\/\\^install \\(the \\)\\?\\(dependencies\\|deps'));
   });
 
-  it('a failed test step is "no CI cause found", not a claim about the code', () => {
+  it('a failed step no rule matches is "no verdict", not a claim about the code', () => {
     const row = labelJob(job('unit', 'failure', [step('Run npm test', 'failure')]));
-    assert.equal(row.label, LABEL_NO_CAUSE);
-    assert.equal(row.layer, null);
-    assert.equal(row.evidence, 'Run npm test');
+    assert.equal(row.label, LABEL_NO_VERDICT);
+    assert.equal(row.rule, null);
+    assert.equal(row.step, 'Run npm test');
+    assert.equal(evidenceFor(row), 'job conclusion: failure; failing step: Run npm test; no rule matched');
     assert.match(row.why, /does not say which/);
+  });
+
+  it('a failed job with no failing step is "no verdict" and says no step was reported', () => {
+    const row = labelJob(job('build', 'failure', []));
+    assert.equal(row.label, LABEL_NO_VERDICT);
+    assert.equal(evidenceFor(row), 'job conclusion: failure; no failing step reported; no rule matched');
+  });
+
+  it('a real test failure is never "CI, not the code": failed test step, test output, no runner signature', () => {
+    // What a failing test step leaves behind. The jobs API carries the step and
+    // not this output; the output is here to show the case is a test failure
+    // and that it holds no runner signature ci-verdict knows.
+    const output = [
+      '> widgets@1.0.0 test',
+      '> vitest run',
+      ' FAIL  test/cart.test.ts > cart > applies the discount once',
+      'AssertionError: expected 90 to be 81',
+      ' Test Files  1 failed | 12 passed (13)',
+      '      Tests  1 failed | 140 passed (141)',
+      'Error: Process completed with exit code 1.',
+    ].join('\n');
+    assert.equal(classifyFailureLog(output), null, 'the test output must hold no runner signature');
+
+    const names = [
+      'Run tests', 'Test', 'npm test', 'Run npm test', 'pnpm test', 'yarn test', 'pytest', 'Run pytest',
+      'go test ./...', 'cargo test', 'mvn test', './gradlew test', 'Unit tests', 'Run the test suite',
+      // These match a ci-verdict setup pattern by name and still run tests.
+      'Checkout flow tests', 'Login tests', 'Cache tests', 'Post-merge tests', 'Installing and testing',
+    ];
+    for (const name of names) {
+      const raw = job('unit', 'failure', [step('Set up job', 'success'), step('Run actions/checkout@v4', 'success', 2), step(name, 'failure', 3), step('Post Run actions/checkout@v4', 'skipped', 4)]);
+      const row = labelJob(raw);
+      assert.equal(row.label, LABEL_NO_VERDICT, `"${name}" was labelled ${row.label}`);
+      assert.equal(row.rule, null);
+      assert.equal(row.step, name);
+      const text = summaryFor({ jobs: [raw] });
+      assert.doesNotMatch(text, /CI, not the code/, `"${name}" reached the summary as CI`);
+      assert.match(text, /\*\*no verdict\*\*/);
+    }
+  });
+
+  it('a test-named step that matches a setup pattern cites the pattern and says why it was not applied', () => {
+    const row = labelJob(job('shop', 'failure', [step('Checkout flow tests', 'failure')]));
+    assert.notEqual(classifyFailingStep(step('Checkout flow tests', 'failure')), null, 'ci-verdict alone would call this CI');
+    assert.equal(row.label, LABEL_NO_VERDICT);
+    assert.equal(row.skipped.rule, 'FAILING_STEP_IS_INFRASTRUCTURE');
+    assert.equal(row.skipped.testWord, 'tests');
+    assert.match(evidenceFor(row), /checkout.* matched, but the name has tests, so rule FAILING\\_STEP\\_IS\\_INFRASTRUCTURE was not applied$/);
+  });
+
+  it('every "CI, not the code" row cites a conclusion value, or a step, a rule and a pattern', () => {
+    const cases = [
+      ...['cancelled', 'timed_out', 'action_required'].map((c) => job('x', c)),
+      ...['Set up job', 'Run actions/checkout@v4', 'actions/checkout', 'Setup Node', 'npm ci', 'pnpm install', 'Restore cache', 'Upload artifact', 'Login to GHCR', 'Configure AWS credentials', 'Build and push']
+        .map((name) => job('x', 'failure', [step(name, 'failure')])),
+    ];
+    let ci = 0;
+    for (const raw of cases) {
+      const row = labelJob(raw);
+      if (row.label !== LABEL_CI) continue;
+      ci += 1;
+      const evidence = evidenceFor(row);
+      assert.ok(row.rule, `${raw.conclusion} ${raw.steps[0]?.name}: no rule`);
+      assert.ok(evidence.startsWith(`job conclusion: ${row.conclusion.replace('_', '\\_')}; `), evidence);
+      assert.match(evidence, /; rule: [A-Z\\_]+ /);
+      if (row.layer === 'heuristic') {
+        assert.ok(row.step && row.pattern, `${row.step}: no step or pattern`);
+        assert.ok(new RegExp(row.pattern.slice(1, -2), 'i').test(row.step), `${row.pattern} does not match ${row.step}`);
+        assert.match(evidence, /; failing step: .+; rule: .+ \(heuristic\), pattern: \\\/\\\^/);
+      } else {
+        assert.equal(row.layer, 'documented');
+      }
+    }
+    assert.equal(ci, cases.length - 1, 'every case but one is CI ("Run actions/checkout@v4" starts with "Run")');
   });
 
   it('a passed, skipped or running job, and junk, get no label', () => {
@@ -101,7 +193,7 @@ describe('labelJob', () => {
     assert.equal(labelJob(job('credda', null, [], 'in_progress')), null);
     assert.equal(labelJob(null), null);
     assert.equal(labelJob('nope'), null);
-    assert.equal(labelJob({ status: 'completed', conclusion: 'failure', steps: 'x' }).label, LABEL_NO_CAUSE);
+    assert.equal(labelJob({ status: 'completed', conclusion: 'failure', steps: 'x' }).label, LABEL_NO_VERDICT);
   });
 });
 
@@ -204,7 +296,8 @@ describe('runCiVerdict', () => {
     await runCiVerdict({ fetch: gh.fetch, on: 'true', token: 't', repository: 'acme/widgets', runId: '7', write: (t) => written.push(t) });
     assert.equal(written.length, 1);
     assert.match(written[0], /\*\*CI, not the code\*\*/);
-    assert.match(written[0], /\*\*no CI cause found\*\*/);
+    assert.match(written[0], /\*\*no verdict\*\*/);
+    assert.doesNotMatch(written[0], /no CI cause found/);
   });
 });
 
@@ -251,7 +344,7 @@ describe('the step', () => {
   it('on: the table reaches the summary, exit 0', async () => {
     const r = await runScript({ on: 'true', answer: { status: 200, body: { total_count: JOBS.length, jobs: JOBS } } });
     assert.equal(r.code, 0);
-    assert.ok(r.summary.includes('| unit \\(node 22\\) | **no CI cause found** |'));
+    assert.ok(r.summary.includes('| unit \\(node 22\\) | **no verdict** | job conclusion: failure; failing step: Run npm test; no rule matched |'));
     assert.ok(r.summary.includes('| unit \\(node 24\\) | **CI, not the code** |'));
   });
 
@@ -271,6 +364,20 @@ describe('action.yml and the vendored files', () => {
     assert.match(manifest, /\n  ci-verdict:\n(?:    #.*\n)*    description: >-\n(?:      .*\n)+    default: "false"\n/);
     assert.match(manifest, /if: always\(\) && inputs\.ci-verdict == 'true'\n      continue-on-error: true\n/);
     assert.match(manifest, /run: node "\$GITHUB_ACTION_PATH\/ci-verdict\.mjs"/);
+  });
+
+  it('the step patterns named on the summary are the vendored list, in order', () => {
+    const source = readFileSync(join(ROOT, 'vendor', 'ci-verdict', 'attribution.js'), 'utf8');
+    const block = source.slice(source.indexOf('const INFRASTRUCTURE_STEP_PATTERNS = ['), source.indexOf('];', source.indexOf('const INFRASTRUCTURE_STEP_PATTERNS = [')));
+    const vendored = block.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('/^')).map((l) => l.replace(/,$/, ''));
+    assert.equal(vendored.length, 16);
+    assert.deepEqual(STEP_PATTERNS.map(String), vendored);
+  });
+
+  it('"no CI cause found" is gone from the code and the docs', () => {
+    for (const file of ['ci-verdict.mjs', 'action.yml', 'README.md', 'CHANGELOG.md']) {
+      assert.doesNotMatch(readFileSync(join(ROOT, file), 'utf8'), /no CI cause found/i, file);
+    }
   });
 
   it('the vendored files match the digests SYNC.md records', () => {

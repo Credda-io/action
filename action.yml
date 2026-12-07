@@ -317,19 +317,23 @@ inputs:
   ci-verdict:
     # Any mode, and off by default. Reads the jobs of THIS workflow run from
     # GitHub's API and labels each one that finished without passing: "CI, not
-    # the code" when ci-verdict rejects it (GitHub's own conclusion, or a
-    # failing step whose name reads as setup), "no CI cause found" otherwise,
-    # or "no verdict" when the jobs could not be read. Writes to the job
-    # summary only. Never comments, never reruns, never fails the job.
+    # the code" when a ci-verdict rule matched (GitHub's own conclusion, or a
+    # failing step whose name matched a setup pattern), and "no verdict" when
+    # no rule matched or the jobs could not be read. Every row cites the
+    # conclusion value, or the step, rule and pattern, it rests on. A step whose
+    # name also names tests is never labelled CI by its name. ci-verdict's precision has not
+    # been measured on labelled real runs. Writes to the job summary only.
+    # Never comments, never reruns, never fails the job.
     #
     # It needs `actions: read` in YOUR workflow's `permissions:` block when that
     # block is set. Jobs still running when the step runs are not labelled, so
     # put this action in a job that `needs:` the jobs you want read.
     description: >-
-      Label each failed job of this workflow run as a CI failure or not, using
-      ci-verdict on GitHub's job data, and write the table to the job summary.
-      Nothing is rerun, so no label is proven. Needs actions: read. Never fails
-      the job.
+      Label each failed job of this workflow run "CI, not the code" or "no
+      verdict", using ci-verdict on GitHub's job data, and write the table, with
+      the evidence for each label, to the job summary. Nothing is rerun, so no
+      label is proven, and ci-verdict's precision has not been measured on
+      labelled real runs. Needs actions: read. Never fails the job.
     default: "false"
   max-files:
     # Discover and sweep mode. The walk is over a customer's whole checkout and a

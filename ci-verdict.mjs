@@ -4,14 +4,19 @@
 // The rules:
 //   * It reads the jobs of THIS workflow run from GitHub's REST API with the
 //     step's token, and nothing else. No log is downloaded and nothing is rerun.
-//   * Each job that finished without passing gets one of three labels:
-//       - "CI, not the code": ci-verdict rejected it. Either GitHub's own job
-//         conclusion says so (cancelled, timed out, waiting on approval), or the
-//         failing step's name reads as setup (checkout, install, cache). The
-//         second is a heuristic and the table says which one decided.
-//       - "no CI cause found": the job failed and neither check fired. That is
-//         not a claim that the code is at fault.
-//       - "no verdict": the jobs could not be read.
+//   * Each job that finished without passing gets one of two labels:
+//       - "CI, not the code": a ci-verdict rule matched. Either GitHub's own job
+//         conclusion is one ci-verdict reads as not a failure of the code
+//         (cancelled, timed_out, action_required), or the failing step's name
+//         matched one of ci-verdict's setup patterns (checkout, install, cache).
+//         The second is a heuristic. Every such row cites, in its Evidence
+//         column, the conclusion value or the step name, the rule and the
+//         pattern that matched.
+//       - "no verdict": no rule matched, or the jobs could not be read. That is
+//         not a claim that the code is at fault, and not a claim that it is not.
+//   * A failing step whose name also names tests ("Checkout flow tests") is
+//     never labelled CI from its name, even when a setup pattern matches it.
+//     That check only ever takes a CI label away.
 //   * Jobs still running when this step runs, this one included, are not read.
 //     Put this action in a job that `needs:` the jobs you want labelled.
 //   * It writes only to the job summary. It never comments, never reruns
@@ -42,8 +47,39 @@ export const MAX_LISTED = 50;
 const NOT_PASSED = new Set(['failure', 'cancelled', 'timed_out', 'action_required']);
 
 export const LABEL_CI = 'CI, not the code';
-export const LABEL_NO_CAUSE = 'no CI cause found';
 export const LABEL_NO_VERDICT = 'no verdict';
+
+/**
+ * ci-verdict's step-name patterns, in its order, copied so a row can name the
+ * one that matched. ci-verdict does not export its list. The decision is still
+ * ci-verdict's own classifyFailingStep(); this list only names the pattern.
+ * .github/ci-verdict.test.mjs fails if it differs from the vendored file.
+ */
+export const STEP_PATTERNS = [
+  /^set up job\b/i,
+  /^complete job\b/i,
+  /^post\b/i,
+  /^(actions\/)?checkout\b/i,
+  /^check ?out\b/i,
+  /^set ?up[ -](node|python|java|go|ruby|dotnet|\.net|rust|php|xcode|jdk|msbuild|qemu|buildx|docker)\b/i,
+  /^install (the )?(dependencies|deps|packages|toolchain|requirements)\b/i,
+  /^installing\b/i,
+  /^(npm|pnpm|yarn|bun|pip|pipenv|poetry|bundle|cargo|composer|go mod|gradle|mvn|maven) (ci|install|fetch|download|restore|sync)\b/i,
+  /^restore (the )?(dependencies|packages|cache)\b/i,
+  /^(restore|save|warm|prime)?[ -]?cache\b/i,
+  /^(upload|download)[ -]artifact\b/i,
+  /^(upload|download) (the )?artifacts?\b/i,
+  /^(log ?in|login|authenticate)\b/i,
+  /^configure (aws|gcp|azure|google) credentials\b/i,
+  /^(docker )?(build and push|push image)\b/i,
+];
+
+/**
+ * Words that say a step runs tests. A failing step whose name has one is never
+ * labelled CI from its name: "Checkout flow tests" and "Login tests" match
+ * ci-verdict's setup patterns and are test steps. This only removes CI labels.
+ */
+export const TEST_WORDS = /\b(tests?|testing|specs?|e2e|pytest|jest|vitest|mocha|cypress|playwright|rspec|junit|phpunit)\b/i;
 
 export const CAVEAT =
   'Labels come from GitHub\'s job data for this run, read by ci-verdict. Nothing was rerun, so each label ' +
@@ -66,42 +102,72 @@ const JOB_WHY = {
 /**
  * One label for one job object from GitHub's jobs listing, or null when the job
  * is still running or passed. Never throws: a malformed job reads as no facts.
+ *
+ * The row carries the facts its Evidence column cites: the job's `conclusion`
+ * as GitHub sent it, the failing `step` name, and the ci-verdict `rule` (its
+ * reason code) and step-name `pattern` that decided. `rule` is set exactly when
+ * the label is "CI, not the code". `skipped` is set when a step rule matched
+ * but was not applied, and says why.
  */
 export function labelJob(raw) {
   const status = raw !== null && typeof raw === 'object' ? raw.status : undefined;
   const job = jobFactsFrom(raw);
   if (status !== 'completed' || job.conclusion === null || !NOT_PASSED.has(job.conclusion)) return null;
 
-  const name = job.name ?? '(unnamed job)';
+  const row = { name: job.name ?? '(unnamed job)', conclusion: job.conclusion, step: null, rule: null, pattern: null, layer: null, skipped: null };
   const outcome = classifyJobOutcome([job]);
   if (!outcome.attributable) {
-    const why = JOB_WHY[outcome.reason] ?? outcome.explanation;
-    return { name, label: LABEL_CI, why, layer: outcome.layer, evidence: job.conclusion, reason: outcome.reason };
+    return { ...row, label: LABEL_CI, why: JOB_WHY[outcome.reason] ?? outcome.explanation, layer: outcome.layer, rule: outcome.reason };
   }
 
-  const step = findFailedStep(job);
-  const byStep = classifyFailingStep(step);
-  if (byStep !== null) {
-    return { name, label: LABEL_CI, why: byStep.explanation, layer: byStep.layer, evidence: byStep.evidence, reason: byStep.reason };
+  row.step = findFailedStep(job)?.name ?? null;
+  const byStep = classifyFailingStep(findFailedStep(job));
+  if (byStep === null) {
+    return {
+      ...row,
+      label: LABEL_NO_VERDICT,
+      why:
+        row.step === null
+          ? 'the job failed and GitHub reported no failing step, so no rule had anything to read'
+          : 'no ci-verdict rule matched the job conclusion or the failing step. The cause may be the code, its tests or the CI, and this label does not say which',
+    };
   }
 
+  const pattern = STEP_PATTERNS.find((p) => p.test(row.step.trim()));
+  const testWord = TEST_WORDS.exec(row.step)?.[0];
+  if (pattern !== undefined && testWord === undefined) {
+    return { ...row, label: LABEL_CI, why: byStep.explanation, layer: byStep.layer, rule: byStep.reason, pattern: String(pattern) };
+  }
   return {
-    name,
-    label: LABEL_NO_CAUSE,
+    ...row,
+    label: LABEL_NO_VERDICT,
+    skipped: { rule: byStep.reason, pattern: pattern === undefined ? null : String(pattern), testWord: testWord ?? null },
     why:
-      step === null
-        ? 'the job failed and GitHub reported no failing step, so there was nothing for the step check to read'
-        : 'the failing step is not one ci-verdict reads as setup; the cause may be the code or its tests, and this label does not say which',
-    layer: null,
-    evidence: step?.name ?? null,
-    reason: null,
+      testWord !== undefined
+        ? 'the failing step\'s name matched a ci-verdict setup pattern but also names tests, so it may be the step that runs the tests and its name is not used as evidence'
+        : 'ci-verdict read the failing step as setup, but the pattern that matched could not be named, so no label is given that cannot cite it',
   };
 }
 
-function decidedBy(row) {
-  if (row.layer === 'documented') return `GitHub's job conclusion: ${plain(row.evidence ?? 'not stated')}`;
-  if (row.layer === 'heuristic') return `failing step's name (heuristic): ${plain(row.evidence ?? 'not stated')}`;
-  return row.evidence === null ? 'no failing step reported' : `failing step: ${plain(row.evidence)}`;
+/** The Evidence column: the exact values each label rests on. */
+export function evidenceFor(row) {
+  const parts = [`job conclusion: ${plain(row.conclusion)}`];
+  if (row.label === LABEL_CI && row.layer === 'documented') {
+    parts.push(`rule: ${plain(row.rule)} (GitHub's documented conclusion values)`);
+    return parts.join('; ');
+  }
+  parts.push(row.step === null ? 'no failing step reported' : `failing step: ${plain(row.step, 120)}`);
+  if (row.label === LABEL_CI) {
+    parts.push(`rule: ${plain(row.rule)} (heuristic), pattern: ${plain(row.pattern)}`);
+  } else if (row.skipped === null) {
+    parts.push('no rule matched');
+  } else if (row.skipped.testWord !== null) {
+    const which = row.skipped.pattern === null ? 'a pattern' : `pattern ${plain(row.skipped.pattern)}`;
+    parts.push(`${which} matched, but the name has ${plain(row.skipped.testWord)}, so rule ${plain(row.skipped.rule)} was not applied`);
+  } else {
+    parts.push(`rule ${plain(row.skipped.rule)} matched, but the pattern could not be named, so it was not applied`);
+  }
+  return parts.join('; ');
 }
 
 /**
@@ -121,9 +187,9 @@ export function summaryFor({ jobs, problem = '', truncated = false }) {
   if (rows.length === 0) {
     lines.push('No finished job in this run failed, was cancelled or timed out when this step read the jobs.', '');
   } else {
-    lines.push('| Job | Label | Why | Decided by |', '| --- | --- | --- | --- |');
+    lines.push('| Job | Label | Evidence | Why |', '| --- | --- | --- | --- |');
     for (const row of rows.slice(0, MAX_LISTED)) {
-      lines.push(`| ${plain(row.name, 120)} | **${row.label}** | ${row.why} | ${decidedBy(row)} |`);
+      lines.push(`| ${plain(row.name, 120)} | **${row.label}** | ${evidenceFor(row)} | ${row.why} |`);
     }
     lines.push('');
     if (rows.length > MAX_LISTED) lines.push(`${rows.length - MAX_LISTED} more job(s) are not listed.`, '');

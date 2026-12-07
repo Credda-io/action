@@ -802,7 +802,7 @@ trigger.
 | `fix` | `'false'` | **Security mode only, opt-in.** Asks your own model for a patch per proven finding class and keeps only a patch the check-fix gates prove. Needs a model key. With `open-pull-request` on, opens a pull request for each fix the gates proved. See *Proposing fixes*. |
 | `keep-report` | `'false'` | **Security mode only, opt-in.** Copies `security.json`, `security.md` and the SARIF files to the directory in `security-report-path`, for your own `actions/upload-artifact` step. They hold the exploit programs. See *Keeping the report*. |
 | `pr-comment` | `'false'` | **Security mode only, opt-in.** On a `pull_request` event, keeps one comment on the pull request listing only proven findings, edited in place on each run. Posts nothing when nothing is proven and there is no earlier comment. Needs `pull-requests: write`. Never posts on a pull request from a fork. See *One comment on the pull request*. |
-| `ci-verdict` | `'false'` | **Any mode, opt-in.** Labels each failed job of this workflow run as `CI, not the code`, `no CI cause found` or `no verdict`, using [ci-verdict](https://github.com/Credda-io/ci-verdict) on GitHub's job data, and writes the table to the job summary. Nothing is rerun, so no label is proven. Needs `actions: read`. Never comments and never fails the job. See *Labelling failed jobs*. |
+| `ci-verdict` | `'false'` | **Any mode, opt-in.** Labels each failed job of this workflow run as `CI, not the code` or `no verdict`, using [ci-verdict](https://github.com/Credda-io/ci-verdict) on GitHub's job data, and writes the table to the job summary. Each row cites the evidence it rests on. Nothing is rerun, so no label is proven. **ci-verdict's precision has not been measured on labelled real runs.** Needs `actions: read`. Never comments and never fails the job. See *Labelling failed jobs*. |
 | `max-files` | `'4000'` | In `discover` and `sweep` mode, the most source files to read. Ignored by the other modes. |
 | `max-candidates` | `'3'` | **Sweep mode only.** The most discovered candidates one sweep reproduces and proposes -- a hard cap on the pull requests a single run can open. Never unbounded. |
 | `label` | `credda` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The first entry is the one Credda names when it invites a maintainer to apply a label. In triage mode, the labels Credda stays quiet for. The old CodeReef label, `codereef`, is still accepted wherever `credda` is, with a deprecation warning; see [If your issues use the `codereef` label](#if-your-issues-use-the-codereef-label). |
@@ -1183,14 +1183,34 @@ and the job stays whatever colour the steps before it made it.
 the jobs of the same workflow run from GitHub's API and writes one table to the
 job summary. Each job that finished without passing gets one label:
 
-- `CI, not the code`: [ci-verdict](https://github.com/Credda-io/ci-verdict)
-  rejected it. Either GitHub's own job conclusion decided (cancelled, timed out,
-  waiting on an approval), or the failing step's name reads as setup, such as a
-  checkout, an install or a cache. The second is a heuristic, and the table
-  says which of the two decided.
-- `no CI cause found`: the job failed and neither check fired. That is not a
-  claim that the code is at fault. It may be the code or its tests.
-- `no verdict`: the jobs could not be read. The summary says why.
+- `CI, not the code`: a [ci-verdict](https://github.com/Credda-io/ci-verdict)
+  rule matched. Either GitHub's own job conclusion decided (`cancelled`,
+  `timed_out`, `action_required`), or the failing step's name matched one of
+  ci-verdict's setup patterns, such as a checkout, an install or a cache. The
+  second is a heuristic.
+- `no verdict`: no rule matched, or the jobs could not be read. It is not a
+  claim that the code is at fault, and not a claim that it is not.
+
+**Every label cites its evidence.** The table has an Evidence column. A row
+labelled by GitHub's conclusion shows that value and the rule, for example
+`job conclusion: cancelled; rule: JOB_CANCELLED`. A row labelled by a step
+shows the step's name, the rule and the exact pattern that matched, for example
+`failing step: Install dependencies; rule: FAILING_STEP_IS_INFRASTRUCTURE
+(heuristic), pattern: /^install (the )?(dependencies|...)\b/i`. A `no verdict`
+row shows the conclusion, the failing step and `no rule matched`.
+
+**A step named for tests is never labelled CI by its name.** If the failing
+step's name also names tests (`tests`, `spec`, `pytest`, `jest` and similar),
+its name is not used as evidence, even when it matches a setup pattern. So
+`Checkout flow tests` or `Login tests` get `no verdict`, and the Evidence column
+says which pattern matched and why it was not applied. The conclusion rule is
+separate: a test job that GitHub concluded as `timed_out` is labelled CI by
+that value, and the row says a test that hangs also times out.
+
+**ci-verdict's precision is not measured.** Nobody has scored its labels
+against a labelled set of real runs. Its own README says so, under "Has any of
+this been measured? No". The conclusion rule reads back a value GitHub
+documents. The step-name rule is a heuristic with no measured error rate.
 
 ```yaml
 permissions:
@@ -1207,8 +1227,7 @@ jobs:
 ```
 
 **What it does not do.** It downloads no log and reruns nothing, so no label is
-a proven result. ci-verdict itself says it has never been measured against
-labelled real runs. Jobs still running when the step reads the list, its own
+a proven result. Jobs still running when the step reads the list, its own
 job included, are not labelled, which is why the job above `needs:` the others.
 It reads at most 1,000 jobs, and says so on the summary when it reached that
 cap. It never comments, never changes the job result, and a refused request is
