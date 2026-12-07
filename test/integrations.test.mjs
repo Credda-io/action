@@ -749,7 +749,7 @@ describe('integrate.mjs, run as the action runs it', () => {
     assert.equal(s.seen.length, 1);
     assert.equal(s.seen[0].headers['x-meant-host'], 'hooks.slack.com');
     assert.equal(s.seen[0].url, '/services/T000/B000/SLACKSECRETXYZ');
-    assert.match(out.summary, /\*\*Credda to Slack:\*\* Slack message sent\./);
+    assert.match(out.summary, /\*\*Achilles to Slack:\*\* Slack message sent\./);
     for (const secret of ALL_SECRETS) assert.ok(!readable(out).includes(secret), secret);
   });
 

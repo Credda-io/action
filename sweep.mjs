@@ -392,7 +392,7 @@ export async function sweep(ctx) {
 
 /** The job summary: what was discovered, what verified, and what was proposed. */
 function sweepSummary({ discoveredCount, chosen, results, openPullRequest, delivery, runUrl }) {
-  const lines = ['## Credda sweep', ''];
+  const lines = ['## Achilles sweep', ''];
 
   lines.push(
     `Discovery wrote ${discoveredCount} candidate${discoveredCount === 1 ? '' : 's'}; ` +

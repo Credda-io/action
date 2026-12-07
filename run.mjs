@@ -972,7 +972,7 @@ async function discover() {
 
 /** The job summary: what is settled, what is not, and what was looked for. */
 function discoverSummary(stated, proposed, finished) {
-  const lines = ['## Credda discovery', ''];
+  const lines = ['## Achilles discovery', ''];
 
   lines.push(
     `Read ${finished.filesRead} file${finished.filesRead === 1 ? '' : 's'}. ` +
@@ -1194,7 +1194,7 @@ const SUMMARY_EXPLOIT_BUDGET = 512 * 1024;
 
 /** The job summary: each proven finding with the exploit that proved it, then what the run reached. */
 function securitySummary(findings, attempted, fuzzed, result) {
-  const lines = ['## Credda security', ''];
+  const lines = ['## Achilles security', ''];
   // A run that proved nothing and reached little says so first, so "No exploit
   // succeeded" below cannot be read as a pass. The rule is limitedReach in findings.mjs.
   const warning = reachWarning(result);

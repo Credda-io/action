@@ -70,7 +70,7 @@ function summary(text) {
 function refuse(headline, detail) {
   console.error(`::error::${headline}`);
   if (detail !== undefined && detail !== '') console.error(detail);
-  summary(`### Credda did not open a pull request\n\n${headline}\n\n${detail ?? ''}\n`);
+  summary(`### Achilles did not open a pull request\n\n${headline}\n\n${detail ?? ''}\n`);
   process.exit(1);
 }
 
@@ -111,9 +111,9 @@ if (decision.outcome === 'refused') {
 
 if (decision.outcome === 'already-proposed') {
   console.log(decision.message);
-  summary(`### Credda has already proposed this fix\n\n${decision.message}\n`);
+  summary(`### Achilles has already proposed this fix\n\n${decision.message}\n`);
   process.exit(0);
 }
 
 console.log(decision.message);
-summary(`### Credda opened a pull request\n\n${decision.message}\n`);
+summary(`### Achilles opened a pull request\n\n${decision.message}\n`);

@@ -1,17 +1,18 @@
-# Credda GitHub Action
+# Achilles GitHub Action
 
-Run Credda in GitHub Actions: Cybersecurity and Quality Assurance for the Agentic Era.
+Run Achilles in GitHub Actions: Code Security and Quality for the Agentic Era.
 
 - **Status:** Live. Public. Pin `Credda-io/action@v1`. Default branch `main`.
+- **Names that stay:** the install reference `Credda-io/action@v1`, the `credda` label, the `credda` command, `CREDDA_*` variables and the `backend.credda.io` endpoints all keep working as they are. Some log and error messages still say Credda; they are quoted below exactly as the Action prints them.
 - **How to run:** add the workflow in [Setup](#setup) to your repository. A public repository needs no signup; a private one needs a licence.
 - **How to test:** no install. `node .github/check-shipped.mjs`, `ruby .github/check-manifest.rb`, and `node --test` over the `.github/*.test.mjs` and `test/*.test.mjs` files, as `.github/workflows/ci.yml` runs them. The OIDC success path runs only in `smoke.yml` on GitHub.
 - **Owner:** Engineering: Martin Muskov
 - **Links:** [Confluence home](https://credda.atlassian.net/wiki/spaces/credda/overview), [Jira Engineering board](https://credda.atlassian.net/jira/software/projects/EN/boards)
 
 In `security` mode a finding counts only when an exploit proved it. In
-`discover` mode Credda reads your source and runs nothing, so it reports stated
+`discover` mode Achilles reads your source and runs nothing, so it reports stated
 findings and unrun candidates, never proven ones. In `investigate` mode you
-label a bug report or a security vulnerability and Credda reproduces the
+label a bug report or a security vulnerability and Achilles reproduces the
 failure and diagnoses the cause; a patch proven by a test needs your own model
 key and is not measured yet on real code. See [Five modes](#five-modes).
 Opening a pull request is `open-pull-request` below: opt-in, off by default.
@@ -54,7 +55,7 @@ no branch and opens no proposal, and its token could not if it tried. The two
 scopes are yours to grant, in your own workflow, on the run you decide should
 propose -- see *Opening a pull request* below.
 
-**What the write scopes never buy, here or anywhere.** Credda does not merge.
+**What the write scopes never buy, here or anywhere.** Achilles does not merge.
 There is no merge call in the engine and no merge method on its forge contract,
 and a test fails if one appears. `pull-requests: write` opens a proposal; a
 human decides.
@@ -78,10 +79,10 @@ Actions minutes are the other cost, and `investigate` spends more of them than
 | `mode` | Fires on | Cost | What arrives |
 | --- | --- | --- | --- |
 | `security` | **a push or a schedule. Nobody has to file anything** | a Linux runner, Docker, an install of your package in a container, minutes | a job summary of the findings an exploit proved, each with the exploit, and the same findings in your repository's code scanning alerts. With `fix` and your own model key, a patch per proven class that the check-fix gates proved, and -- if you asked for it -- a pull request for each |
-| `discover` | **a push. Nobody has to file anything** | one download and one Node process, seconds | a job summary listing the defects Credda found in your code |
+| `discover` | **a push. Nobody has to file anything** | one download and one Node process, seconds | a job summary listing the defects Achilles found in your code |
 | `sweep` | **a push. Nobody has to file anything** | a runner, Docker, and a reproduction per candidate, minutes | a job summary, and -- if you asked for it -- a pull request per verified fix |
 | `investigate` (default) | a label | a runner, Docker, an install of your repository, minutes | a reproduction report |
-| `triage` | an issue being opened | one download and one Node process, seconds | a short note saying what Credda could not use in the report -- **or nothing** |
+| `triage` | an issue being opened | one download and one Node process, seconds | a short note saying what Achilles could not use in the report -- **or nothing** |
 
 `security`, `discover` and `sweep` run on a push or a schedule and need nobody
 to file anything. `investigate` and `triage` start from an issue.
@@ -102,7 +103,7 @@ make.
 
 ```yaml
 # .github/workflows/credda-discover.yml
-name: Credda
+name: Achilles
 on: push
 
 permissions:
@@ -121,7 +122,7 @@ jobs:
 
 ### Security mode
 
-`mode: security` runs Credda's exploit probes against your repository's own
+`mode: security` runs Achilles' exploit probes against your repository's own
 code and reports a finding only when an exploit proved it. The probes cover
 prototype pollution, regular expressions that take super-linear time, archive
 and path traversal, credentials sent across a redirect, and signature or
@@ -144,7 +145,7 @@ job summary under *What this run reached*, and the rest stays in
 `security.json` on the runner.
 
 The proven findings are also uploaded as SARIF to GitHub code scanning and
-appear under the repository's Security tab. Credda stores none of them. The
+appear under the repository's Security tab. Achilles stores none of them. The
 file uploaded is `security.sarif`, which holds proven findings only. Unproven
 patterns, when the CLI's unproven tier is on, are written to a separate
 `unproven.sarif` that this action does not upload. Set `upload-sarif: 'false'`
@@ -191,7 +192,7 @@ Under the findings, the job summary has a *What this run reached* section. It is
 built only from what the engine wrote in `security.json`: the probes and how
 each ended, the functions fuzzed and the calls made, how the package was loaded
 from source and which modules failed and why (engine v0.1.19 or later), the
-engine's notes, and any temp directory Credda could not delete. A line the
+engine's notes, and any temp directory Achilles could not delete. A line the
 engine wrote nothing for is left out.
 
 - *Clean* means the probe ran against code it could drive and no exploit
@@ -199,7 +200,7 @@ engine wrote nothing for is left out.
 - *Abstained* means the probe had nothing it could drive or measure, so it says
   nothing about that class.
 - *Timed out*, *crashed* and *not run* also say nothing about that class. A
-  crash is Credda's failure.
+  crash is Achilles' failure.
 
 The section also lists what the engine marked *NOT TESTED*, with the engine's
 reason: a language whose package was never loaded (`untested`, engine v0.1.19
@@ -246,7 +247,7 @@ boolean. To fail it yourself when anything was not exercised:
           mode: security
       - if: fromJSON(steps.credda.outputs.security-reach).limited || fromJSON(steps.credda.outputs.security-reach).partial
         run: |
-          echo "::error::Credda did not exercise all of this repository's code. See the job summary."
+          echo "::error::Achilles did not exercise all of this repository's code. See the job summary."
           exit 1
 ```
 
@@ -259,7 +260,7 @@ package.json, `pnpm-workspace.yaml` or `lerna.json`. It installs, probes and
 fuzzes at most 10 packages. The rest are over the cap: only their regular
 expressions are read. v0.1.19 scans only the root, and the summary says so.
 
-On a workspace report the job summary opens with how many packages Credda
+On a workspace report the job summary opens with how many packages Achilles
 exercised, such as *Credda exercised 3 of 30 packages*, and names the ones it
 did not, each with the engine's reason. It never reads as a clean pass while a
 package was not exercised. *What this run reached* counts the packages found,
@@ -400,13 +401,13 @@ without `fix`.
 
 Each proven patch is written to the directory in the `fix-patches` output, with
 the pull request body beside it. With `open-pull-request: 'true'` and the two
-write scopes, Credda opens one pull request per proven fix against the branch it
+write scopes, Achilles opens one pull request per proven fix against the branch it
 scanned, through the same delivery code `investigate` and `sweep` use: one
 branch per class (`credda/security-fix-<class>`), no force-push, an open
 proposal met with "already proposed", and the same refusals. The body states the
 finding, the CWE, that the exploit fired before the patch and not after, each
 gate as the engine reported it, and the engine version. A person should review
-it before merging. Credda never merges. A run on a `pull_request` event scans a
+it before merging. Achilles never merges. A run on a `pull_request` event scans a
 merge commit, so its fixes are attached and not proposed.
 
 ```yaml
@@ -444,7 +445,7 @@ jobs:
 nobody filed, reproduces the first `max-candidates` of them in a sandbox exactly
 as `investigate` does, and -- for the ones that reach a **verified** change -- opens
 **one pull request each**, through the same delivery code the single-investigate
-path uses. It is the surface that lets Credda run its own loop: find, reproduce,
+path uses. It is the surface that lets Achilles run its own loop: find, reproduce,
 fix, verify, propose, with nobody labelling anything.
 
 It **proposes nothing on a default install.** Delivery happens only when
@@ -466,13 +467,13 @@ Three guardrails hold it:
   deterministically and distinctly from its provenance, so a re-run on an
   unchanged tree meets its own previous branches. An existing branch with an open
   proposal is left alone and reported; a branch with no open proposal is refused
-  rather than overwritten. Credda never force-pushes.
-- **Credda proposes and never merges.** There is no merge call anywhere on this
+  rather than overwritten. Achilles never force-pushes.
+- **Achilles proposes and never merges.** There is no merge call anywhere on this
   path.
 
 ```yaml
 # .github/workflows/credda-sweep.yml
-name: Credda sweep
+name: Achilles sweep
 on: push        # or a schedule
 
 permissions:
@@ -516,7 +517,7 @@ the same commit as `main`. Every section of this page applies to it. The older
 
 ```yaml
 # .github/workflows/credda.yml
-name: Credda on labeled issues
+name: Achilles on labeled issues
 
 on:
   issues:
@@ -536,7 +537,7 @@ jobs:
     if: github.event.label.name == 'credda'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # One Credda run per issue at a time. Removing and re-applying the label
+    # One Achilles run per issue at a time. Removing and re-applying the label
     # fires this workflow again, and two runs on one issue race to comment --
     # and, with `open-pull-request` on, race to push the same branch, since the
     # branch name is derived from the issue number. `cancel-in-progress: false`
@@ -560,7 +561,7 @@ Then create the label the workflow triggers on, once, from a clone of the
 repository (or from anywhere, with `--repo owner/name`):
 
 ```
-gh label create credda --description 'Credda reproduces this bug in a sandbox and comments what it established.'
+gh label create credda --description 'Achilles reproduces this bug in a sandbox and comments what it established.'
 ```
 
 That is the whole install on a public repository. No GitHub App, no webhook
@@ -584,7 +585,7 @@ the host.
 
 It keeps working, and you do not have to change it today.
 
-CodeReef was renamed to Credda, and this repository was **transferred** from
+CodeReef was renamed, and this repository was **transferred** from
 `codereefai` to `Credda-io`. The transfer is the thing that matters here: GitHub
 leaves a redirect behind a transferred repository, so `uses: codereefai/action@v1`
 still resolves to this action, at the same tags, with the same digests. You can
@@ -627,19 +628,19 @@ A later release drops `codereef`; `CHANGELOG.md` will say which.
 
 ### Why `id-token: write`
 
-**This is a third permission, and it is new.** Credda used to need exactly
+**This is a third permission, and it is new.** Achilles used to need exactly
 `contents: read` and `issues: write`, and the short permission list was
 advertised as a feature. It is three lines now rather than two, and that is a
 real regression in that story rather than a detail to skip past.
 
-The Credda engine is not in this repository. This repository is a *launcher*:
-it downloads the engine at run time from Credda's own service, checks it
+The Achilles engine is not in this repository. This repository is a *launcher*:
+it downloads the engine at run time from Achilles' own service, checks it
 against a digest committed here, and runs it. The service has to decide whether
 the job asking is entitled -- free on a public repository, licensed on a private
 one -- and the way it decides is a **GitHub Actions OIDC token**. With
 `id-token: write`, the job can ask GitHub for a short-lived token stating which
 repository is running, who owns it, and whether it is public or private. GitHub
-signs those statements; Credda checks the signature.
+signs those statements; Achilles checks the signature.
 
 What `id-token: write` grants:
 
@@ -649,9 +650,9 @@ What `id-token: write` grants:
 What it does not grant:
 
 - no read or write access to your code, issues, packages or secrets;
-- no access for Credda to your repository -- the token travels from your
+- no access for Achilles to your repository -- the token travels from your
   runner to our service and proves your identity to us, never ours to you;
-- no use anywhere else: it is minted for Credda's audience and is rejected by
+- no use anywhere else: it is minted for Achilles' audience and is rejected by
   any other service, and a token you already mint for AWS or Vault is rejected
   by ours.
 
@@ -663,17 +664,17 @@ access does not scale past a handful of customers. OIDC distributes nothing, so
 there is nothing to leak.
 
 **If you would rather not grant it**, see *Running without depending on
-Credda* below -- mirroring the artifact removes the OIDC step entirely.
+Achilles* below -- mirroring the artifact removes the OIDC step entirely.
 
-### What happens when Credda is down
+### What happens when Achilles is down
 
 **Your job does not start.** That is the second cost of the same change and it
 deserves to be blunt: before the engine moved out of this repository, nothing
-Credda operated could stop your build. Now our service is in front of every
+Achilles operated could stop your build. Now our service is in front of every
 run.
 
 When it happens the failure names itself. The step is called *Fetch and verify
-the Credda engine* and the message says whose problem it is:
+the Achilles engine* and the message says whose problem it is:
 
 ```
 Credda could not reach its engine service at https://backend.credda.io/v1/engine
@@ -688,13 +689,13 @@ failure, two seconds apart and then four -- before the job fails. Only timeouts,
 answer, and the sentence the job prints is the one the service wrote rather than
 one this action guessed.
 
-**Nothing else about Credda changed:** the metering receipt still fails open
+**Nothing else about Achilles changed:** the metering receipt still fails open
 and still cannot redden a build (see *It cannot break your job*). Only the
 engine download is load-bearing, because it is the code itself.
 
-### Running without depending on Credda
+### Running without depending on Achilles
 
-Mirror the artifact once, and no request is made to Credda at all -- not for
+Mirror the artifact once, and no request is made to Achilles at all -- not for
 the engine, not for a token -- and `id-token: write` is not needed:
 
 ```yaml
@@ -805,7 +806,7 @@ trigger.
 | `ci-verdict` | `'false'` | **Any mode, opt-in.** Labels each failed job of this workflow run as `CI, not the code` or `no verdict`, using [ci-verdict](https://github.com/Credda-io/ci-verdict) on GitHub's job data, and writes the table to the job summary. Each row cites the evidence it rests on. Nothing is rerun, so no label is proven. **ci-verdict's precision has not been measured on labelled real runs.** Needs `actions: read`. Never comments and never fails the job. See *Labelling failed jobs*. |
 | `max-files` | `'4000'` | In `discover` and `sweep` mode, the most source files to read. Ignored by the other modes. |
 | `max-candidates` | `'3'` | **Sweep mode only.** The most discovered candidates one sweep reproduces and proposes -- a hard cap on the pull requests a single run can open. Never unbounded. |
-| `label` | `credda` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The first entry is the one Credda names when it invites a maintainer to apply a label. In triage mode, the labels Credda stays quiet for. The old CodeReef label, `codereef`, is still accepted wherever `credda` is, with a deprecation warning; see [If your issues use the `codereef` label](#if-your-issues-use-the-codereef-label). |
+| `label` | `credda` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The first entry is the one Achilles names when it invites a maintainer to apply a label. In triage mode, the labels Achilles stays quiet for. The old CodeReef label, `codereef`, is still accepted wherever `credda` is, with a deprecation warning; see [If your issues use the `codereef` label](#if-your-issues-use-the-codereef-label). |
 | `sandbox` | `docker` | Execution plane for repository code. `docker` is the only isolated plane, and needs a Linux runner. |
 | `anthropic-api-key` | `''` | Optional. Without it the deterministic heuristic provider runs. Pass a secret. |
 | `model-base-url` | `''` | Optional. Base URL of your own OpenAI-compatible endpoint, such as a vLLM server. See *Using your own model*. |
@@ -814,7 +815,7 @@ trigger.
 | `github-token` | `${{ github.token }}` | Posts the report comment, posts or edits security mode's `pr-comment` when that is on, reads this run's jobs when `ci-verdict` is on, and -- only when `open-pull-request` is on -- makes the `gh` calls that open the proposal. The branch itself is pushed with the credential `actions/checkout` persisted, not with this value, so passing your own token here changes who opens the pull request and not who pushes the branch. |
 | `comment` | `'true'` | `true` comments when something was established, `always` comments regardless, `false` never. |
 | `open-pull-request` | `'false'` | **Opt-in, off by default.** `true` commits a *verified* fix to a branch and opens a pull request. Requires you to grant `contents: write` and `pull-requests: write` on your own `GITHUB_TOKEN`. A run that did not produce a verified fix opens nothing. See *Opening a pull request*. |
-| `notify-url` | `''` | **Opt-in, off by default.** A URL to POST the run's facts to when it established something or stated a finding. A `hooks.slack.com` URL gets one sentence in Slack's `{text}` shape. Sent from your runner to your URL; nothing reaches Credda, and the report itself is never sent. A failure cannot fail your job. See *Notifying a channel*. |
+| `notify-url` | `''` | **Opt-in, off by default.** A URL to POST the run's facts to when it established something or stated a finding. A `hooks.slack.com` URL gets one sentence in Slack's `{text}` shape. Sent from your runner to your URL; nothing reaches Achilles, and the report itself is never sent. A failure cannot fail your job. See *Notifying a channel*. |
 | `slack-webhook-url` | `''` | **Opt-in, off by default.** A Slack incoming-webhook URL, mapped from a secret. Posts one Block Kit message. See *Slack, Linear and Jira*. |
 | `notify-on` | `'findings'` | When the Slack message is sent: `findings` (only when the run proved or stated something) or `always`. |
 | `linear-api-key`, `linear-team-id` | `''` | **Opt-in.** Security mode files one Linear issue per proven finding. Both are required. |
@@ -824,7 +825,7 @@ trigger.
 | `license` | `''` | **Required on a private repository**, which will not start without one; never asked for and never read on a public one. It also enables decline replies on a private repository. Pass a secret, never a literal. |
 | `metering-url` | `https://backend.credda.io/v1/runs` | Where one run receipt goes. Set to `''` for no request of any kind. |
 | `engine-url` | `https://backend.credda.io/v1/engine` | Where the engine is fetched from. Whatever it returns is still checked against the digest in this repository's `engine.lock.json`, so pointing it somewhere hostile produces a failed job, not a compromised one. |
-| `engine-archive` | `''` | Path on the runner to a mirrored copy of the engine archive. When set, **no request is made to Credda and no OIDC token is minted**; the copy goes through the identical digest check. |
+| `engine-archive` | `''` | Path on the runner to a mirrored copy of the engine archive. When set, **no request is made to Achilles and no OIDC token is minted**; the copy goes through the identical digest check. |
 
 Every input has a default and none is required on a public repository, so
 `uses:` with no `with:` block at all is a working configuration.
@@ -832,7 +833,7 @@ Every input has a default and none is required on a public repository, so
 ### The defaults point at `backend.credda.io`
 
 Both `metering-url` and `engine-url` default to **`backend.credda.io`**, where
-Credda's metering and engine-delivery service runs. `metering-url` moved when
+Achilles' metering and engine-delivery service runs. `metering-url` moved when
 metering was ported into credda-backend (2026-09-06); `engine-url` moved on
 2026-10-24, once the engine store was populated and the backend was serving
 `/v1/engine` — the last of the two to move because it is the one input that can
@@ -877,15 +878,15 @@ If you have pinned either input explicitly, nothing here affects you.
 | `established` | investigate, sweep | In `investigate`, whether the run established anything about the repository. In `sweep`, `true` when at least one candidate reached a verified change. |
 | `report-path` | investigate | Absolute path of the Markdown report on the runner. |
 | `pull-request-opened` | investigate | Whether this run had a verified fix to deliver and went on to deliver it. `false` whenever `open-pull-request` is off, and `false` when it is on and the run produced no verified fix. Both are correct outcomes. It is written *before* the push, so on a job that did not succeed, read the step rather than this. |
-| `triage-outcome` | triage | `COMMENT` when Credda had something specific to ask for, `SILENT` when it correctly had nothing to say. Both are successes. |
+| `triage-outcome` | triage | `COMMENT` when Achilles had something specific to ask for, `SILENT` when it correctly had nothing to say. Both are successes. |
 | `comment-path` | triage | Absolute path of the decline reply on the runner, or empty when silent. |
-| `skipped` | either | `true` when this event was not one Credda acts on -- the wrong label, the wrong issue action, or an issue opened already labelled -- and `false` when it ran. A skip is a success, and it is the one outcome that otherwise looks identical to a run that never started. The reason is on the job summary. |
+| `skipped` | either | `true` when this event was not one Achilles acts on -- the wrong label, the wrong issue action, or an issue opened already labelled -- and `false` when it ran. A skip is a success, and it is the one outcome that otherwise looks identical to a run that never started. The reason is on the job summary. |
 
 ## What it needs, and what it refuses
 
 - **A Linux runner with Docker** (`ubuntu-latest` is both), in `investigate`,
   `sweep` and `security` mode. In `investigate` and `sweep`, repository code
-  executes only inside Credda's sandbox, which has its network removed before
+  executes only inside Achilles' sandbox, which has its network removed before
   anything from the repository runs. Security mode runs every probe in a
   container with no network. The action refuses a non-Linux runner for the
   docker plane in `investigate`, and for every `security` run, rather than
@@ -919,17 +920,17 @@ If you have pinned either input explicitly, nothing here affects you.
   fetches nothing from any registry. The only thing it sets up is a Node 24
   runtime, which the hosted runners largely have already.
 
-  It does make exactly one network fetch of code: the engine, from Credda's
+  It does make exactly one network fetch of code: the engine, from Achilles'
   own service, checked against a SHA-256 digest committed in this repository
   before a byte reaches the disk. That is a real change from the version that
   shipped the engine in `bundle/` and fetched nothing at all -- see *How the
-  engine gets here* and *What happens when Credda is down* above, both of
+  engine gets here* and *What happens when Achilles is down* above, both of
   which say what it costs.
 
 ### Using your own model
 
-Credda can reason with any OpenAI-compatible endpoint instead of Anthropic,
-such as a vLLM server or NVIDIA NIM. You pay for the GPU and Credda pays nothing.
+Achilles can reason with any OpenAI-compatible endpoint instead of Anthropic,
+such as a vLLM server or NVIDIA NIM. You pay for the GPU and Achilles pays nothing.
 
 ```yaml
       - uses: Credda-io/action@v1
@@ -954,18 +955,18 @@ set to use NVIDIA NIM.
   code runs in a container whose network is removed before any of it runs, and
   whose environment is built explicitly, so neither the endpoint nor its key is
   visible to it.
-- **Cost is not metered.** Credda has no price for your endpoint, so the run
+- **Cost is not metered.** Achilles has no price for your endpoint, so the run
   reports the cost as unknown rather than as zero.
 
 ### Opening a pull request
 
-**Off by default.** Everything above ends with a report: Credda reproduces the
+**Off by default.** Everything above ends with a report: Achilles reproduces the
 reported failure, diagnoses it, and -- with a model-backed provider -- writes a
 patch and proves it with a regression test that fails on the unpatched tree and
 passes after. Until you turn this on, that patch reaches you as text inside an
 issue comment and goes no further.
 
-Turning it on has Credda commit the patch and the regression test to a new
+Turning it on has Achilles commit the patch and the regression test to a new
 branch and open a pull request whose body is the same report. It is one input:
 
 ```yaml
@@ -983,14 +984,14 @@ permissions:
 
 **Those two write scopes are on your own `GITHUB_TOKEN`, granted by you, in
 your own workflow file.** There is no OAuth app in this path, no GitHub App, no
-credential of Credda's, and no copy of your code on Credda's side. The push and
+credential of Achilles', and no copy of your code on Achilles' side. The push and
 the pull request are made by your job, on your runner, with a token GitHub
 minted for that job and destroyed when it ends. Nothing you grant here reaches
 us.
 
 Which is also the one thing to check if your checkout is hardened: the branch is
 pushed with the credential `actions/checkout` persisted on `origin`, so
-`persist-credentials: false` on that step leaves nothing to push with. Credda
+`persist-credentials: false` on that step leaves nothing to push with. Achilles
 has no credential of its own to fall back on -- that is the property, not a gap
 -- so it names that setting and stops. The `github-token` input is read by `gh`
 for the proposal itself and is not what git pushes with.
@@ -1025,7 +1026,7 @@ location in Settings, and telling you the branch is there to open by hand. A
 missing write scope, a branch protection rule and a patch that no longer
 applies each get their own named message rather than the API's.
 
-**What no patch may change, in any mode.** Before git sees a patch, Credda
+**What no patch may change, in any mode.** Before git sees a patch, Achilles
 refuses it if it touches `.github/` or any other CI configuration, a registry
 file such as `.npmrc`, `.gitmodules` or `.gitattributes`, a path outside the
 repository, a symbolic link or a submodule, or adds a URL to a lockfile. It also
@@ -1043,7 +1044,7 @@ permission errors they produce are not, and cannot be from here.
 **All three are off by default, and each is opt-in on its own.** A step runs
 only when its own inputs are set, so a default install makes none of these
 requests. Every request goes from your runner to the service you named.
-Nothing is sent to Credda.
+Nothing is sent to Achilles.
 
 Pass credentials only as inputs mapped from your own secrets. The action masks
 each one before it prints anything. No log line and no job summary line carries
@@ -1143,7 +1144,7 @@ public documentation. No real Slack, Linear or Jira account was used.
 
 ### Notifying a channel
 
-**Off by default.** Every competitor posts findings to Slack, and Credda now
+**Off by default.** Every competitor posts findings to Slack, and Achilles now
 can -- from your runner, to your URL, and nowhere else. Set one input:
 
 ```yaml
@@ -1160,13 +1161,13 @@ already an output of this action or a value GitHub provides; the step never
 opens the report, so the body cannot carry issue text, code, paths or a
 reporter's words.
 
-**Why this runs on your runner and not on Credda's side.** Credda's backend
+**Why this runs on your runner and not on Achilles' side.** Achilles' backend
 never receives a run's facts -- the metering receipt below carries salted
 hashes, an outcome token and a version, and nothing else -- so there is no
 server of ours that could tell your channel what a run found without first
 being sent the things it has been promised it never sees. The POST leaves your
 runner with your data for the address you typed. Nothing about it reaches
-Credda.
+Achilles.
 
 **It sends nothing for a run that found nothing.** The request is made only
 when the run established something (investigate mode) or stated at least one
@@ -1215,7 +1216,7 @@ documents. The step-name rule is a heuristic with no measured error rate.
 ```yaml
 permissions:
   actions: read          # to read this run's jobs
-  # ...plus whatever your Credda job already needs
+  # ...plus whatever your Achilles job already needs
 jobs:
   credda:
     needs: [test]        # the jobs you want labelled
@@ -1243,17 +1244,17 @@ because that list is what somebody reads before they open the log.
 
 | What went wrong | Step that goes red | What you do |
 | --- | --- | --- |
-| The job has no `id-token: write` | *Fetch and verify the Credda engine* | Add the line. The message prints the whole `permissions:` block. |
-| Private repository, no licence | *Fetch and verify the Credda engine* | `402`, with the sentence the service wrote and a link to the plans. Public repositories never see this. |
-| Our service or bucket is down | *Fetch and verify the Credda engine* | Nothing on your side. Three attempts, then the job fails saying it is our outage. Mirror the archive if you cannot tolerate it. |
-| The downloaded bytes do not match `engine.lock.json` | *Fetch and verify the Credda engine* | The job fails printing both digests and `NOTHING WAS EXECUTED`. Nothing was written to disk. |
+| The job has no `id-token: write` | *Fetch and verify the Achilles engine* | Add the line. The message prints the whole `permissions:` block. |
+| Private repository, no licence | *Fetch and verify the Achilles engine* | `402`, with the sentence the service wrote and a link to the plans. Public repositories never see this. |
+| Our service or bucket is down | *Fetch and verify the Achilles engine* | Nothing on your side. Three attempts, then the job fails saying it is our outage. Mirror the archive if you cannot tolerate it. |
+| The downloaded bytes do not match `engine.lock.json` | *Fetch and verify the Achilles engine* | The job fails printing both digests and `NOTHING WAS EXECUTED`. Nothing was written to disk. |
 | `sandbox: docker` on a non-Linux runner | *Refuse a plane the runner cannot isolate* | Use `ubuntu-latest`. The action refuses rather than falling back to running your code on the host. |
-| The event is not the label this action runs on | *Run Credda* | Nothing. The step logs `Skipping:` and exits 0 -- a green job, not a red one. |
+| The event is not the label this action runs on | *Run Achilles* | Nothing. The step logs `Skipping:` and exits 0 -- a green job, not a red one. |
 | The metering receipt fails | none | Nothing. It cannot redden a build, in any direction. See *It cannot break your job*. |
 | `open-pull-request: 'true'`, and the org forbids Actions opening pull requests | *Open a pull request with the verified fix* | An admin turns on *Allow GitHub Actions to create and approve pull requests* under Settings -> Actions -> General. The branch was pushed; anyone can open the proposal by hand meanwhile. |
 | `open-pull-request: 'true'` without `contents: write` / `pull-requests: write` | *Open a pull request with the verified fix* | Add both to your workflow's `permissions:` block. The message names them. The report comment is already posted by then. |
-| `open-pull-request: 'true'`, and your checkout ran with `persist-credentials: false` | *Open a pull request with the verified fix* | Drop that setting on this workflow's `actions/checkout` step, or configure a credential for `origin` yourself. It removes the token git pushes with, and Credda has none of its own to fall back on. Adding scopes will not fix it, so the message says that rather than quoting git. |
-| `pr-comment: 'true'` without `pull-requests: write` | none | Add it to your workflow's `permissions:` block. The *Run Credda* log has a warning naming it. The job result does not change. |
+| `open-pull-request: 'true'`, and your checkout ran with `persist-credentials: false` | *Open a pull request with the verified fix* | Drop that setting on this workflow's `actions/checkout` step, or configure a credential for `origin` yourself. It removes the token git pushes with, and Achilles has none of its own to fall back on. Adding scopes will not fix it, so the message says that rather than quoting git. |
+| `pr-comment: 'true'` without `pull-requests: write` | none | Add it to your workflow's `permissions:` block. The *Run Achilles* log has a warning naming it. The job result does not change. |
 | `pr-comment: 'true'` on a pull request from a fork | none | Nothing. The token is read-only there, so nothing is attempted, and the log says so. |
 | `open-pull-request: 'true'` and the run proved no fix | none | Nothing. No pull request is opened, the job stays green, and the job summary says which of the conditions was not met. |
 
@@ -1320,7 +1321,7 @@ fields and there are no others:
 | `actorHash` | the login that triggered the run | **HMAC-SHA256, hashed on your runner** |
 | `outcome` | one bounded uppercase token, e.g. `REPRODUCED_AND_DIAGNOSED` | plaintext |
 | `durationMs` | how long the run took | a number |
-| `actionVersion` | Credda's own release, e.g. `v1.4.0` | plaintext |
+| `actionVersion` | Achilles' own release, e.g. `v1.4.0` | plaintext |
 | `isPrivate` | whether the repository is private | `true` / `false` |
 | `licenseKey` | the `license` input | **plaintext, over TLS, private repositories only** |
 
