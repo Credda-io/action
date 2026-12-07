@@ -5,6 +5,24 @@ recorded in `engine.lock.json` and the release notes of each tag.
 
 ## Unreleased
 
+### Added: `ci-verdict`, labels for failed jobs on the job summary (off by default)
+
+- **Before:** the action said nothing about the other jobs in a run.
+- **Now:** with `ci-verdict: 'true'`, a last step reads the jobs of the same
+  workflow run from GitHub's API and labels each one that finished without
+  passing: `CI, not the code`, `no CI cause found` or `no verdict`, with what
+  decided it. The decisions are ci-verdict's own code, vendored unchanged. It
+  writes to the job summary only, downloads no log, reruns nothing, never
+  comments and never changes the job result. No label is proven, and the
+  summary says so.
+- **What to do:** nothing, unless you want it. To turn it on, set
+  `ci-verdict: 'true'`, add `actions: read` to your workflow's `permissions:`
+  block if it has one, and put the job after the jobs you want labelled. See
+  "Labelling failed jobs" in README.md.
+
+This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
+carries it.
+
 ### Added: `pr-comment`, one proven comment on a pull request (off by default)
 
 - **Before:** security mode posted nothing. Findings went to the job summary
