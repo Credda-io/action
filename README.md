@@ -305,6 +305,59 @@ to your workflow:
 These files hold the exploit programs that proved each finding. Anyone who can
 download the run's artifacts can read and run them.
 
+#### One comment on the pull request: `pr-comment`
+
+Off by default. With `pr-comment: 'true'`, a security run on a `pull_request`
+event keeps one comment on the pull request. It finds its own comment by a
+hidden first line, `<!-- credda:security -->`, and edits it in place on each
+run, so a pull request never collects a stack of them.
+
+- The comment lists only findings an exploit proved. Each has a fingerprint
+  built from its class, package, file and function. The line number is not in
+  it, so a finding that moves down a file keeps its fingerprint. Each also
+  carries the probe's own sentence and a link to the full report: the job
+  summary of the run, which shows the exploit that proved each finding or
+  says where it is.
+- A run that proves nothing posts nothing, unless an earlier comment exists.
+  Then that comment is edited to say the earlier findings no longer prove, and
+  names their fingerprints. If the run could not exercise the code, the
+  comment says that too, so "no longer prove" is not read as "fixed". A run
+  that still proves other findings names the ones that stopped proving, and
+  says so if part of what was in scope was not exercised.
+- On a pull request from a fork, GitHub gives the job a read-only token, so
+  nothing is attempted. The log says why, and the findings stay on the job
+  summary.
+- A refused post is a warning in the log. The job result does not change.
+
+It needs `pull-requests: write`, which a default install does not grant:
+
+```yaml
+on:
+  pull_request:
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+  pull-requests: write   # pr-comment only
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Credda-io/action@v1
+        with:
+          mode: security
+          pr-comment: 'true'
+```
+
+The comment is posted with the `github-token` input, which defaults to the
+job's own `GITHUB_TOKEN`. Comments that carry the hidden line but were written
+by a person are left alone.
+
+This fingerprint (`csec-` and 16 hex characters) is not the one Linear and
+Jira issues carry. That one is built from the engine's finding id, which has
+the line in it. See *De-duplication* under *Slack, Linear and Jira*.
+
 #### Extra probe classes: `extra-probes`
 
 The engine keeps three newer probe classes behind flags, each off by default.
@@ -748,6 +801,7 @@ trigger.
 | `extra-probes` | `''` | **Security mode only, opt-in.** A comma-separated list of `injection`, `ssrf` and `xss`, the probe classes the engine keeps behind flags. An unknown name fails the job. See *Extra probe classes*. |
 | `fix` | `'false'` | **Security mode only, opt-in.** Asks your own model for a patch per proven finding class and keeps only a patch the check-fix gates prove. Needs a model key. With `open-pull-request` on, opens a pull request for each fix the gates proved. See *Proposing fixes*. |
 | `keep-report` | `'false'` | **Security mode only, opt-in.** Copies `security.json`, `security.md` and the SARIF files to the directory in `security-report-path`, for your own `actions/upload-artifact` step. They hold the exploit programs. See *Keeping the report*. |
+| `pr-comment` | `'false'` | **Security mode only, opt-in.** On a `pull_request` event, keeps one comment on the pull request listing only proven findings, edited in place on each run. Posts nothing when nothing is proven and there is no earlier comment. Needs `pull-requests: write`. Never posts on a pull request from a fork. See *One comment on the pull request*. |
 | `max-files` | `'4000'` | In `discover` and `sweep` mode, the most source files to read. Ignored by the other modes. |
 | `max-candidates` | `'3'` | **Sweep mode only.** The most discovered candidates one sweep reproduces and proposes -- a hard cap on the pull requests a single run can open. Never unbounded. |
 | `label` | `credda` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The first entry is the one Credda names when it invites a maintainer to apply a label. In triage mode, the labels Credda stays quiet for. The old CodeReef label, `codereef`, is still accepted wherever `credda` is, with a deprecation warning; see [If your issues use the `codereef` label](#if-your-issues-use-the-codereef-label). |
@@ -756,7 +810,7 @@ trigger.
 | `model-base-url` | `''` | Optional. Base URL of your own OpenAI-compatible endpoint, such as a vLLM server. See *Using your own model*. |
 | `model-api-key` | `''` | Optional. Key for that endpoint. Required when either other `model-` input is set. Pass a secret. |
 | `model-name` | `''` | Optional. Model id the endpoint serves. Empty uses `qwen/qwen2.5-coder-32b-instruct`. |
-| `github-token` | `${{ github.token }}` | Posts the report comment, and -- only when `open-pull-request` is on -- makes the `gh` calls that open the proposal. The branch itself is pushed with the credential `actions/checkout` persisted, not with this value, so passing your own token here changes who opens the pull request and not who pushes the branch. |
+| `github-token` | `${{ github.token }}` | Posts the report comment, posts or edits security mode's `pr-comment` when that is on, and -- only when `open-pull-request` is on -- makes the `gh` calls that open the proposal. The branch itself is pushed with the credential `actions/checkout` persisted, not with this value, so passing your own token here changes who opens the pull request and not who pushes the branch. |
 | `comment` | `'true'` | `true` comments when something was established, `always` comments regardless, `false` never. |
 | `open-pull-request` | `'false'` | **Opt-in, off by default.** `true` commits a *verified* fix to a branch and opens a pull request. Requires you to grant `contents: write` and `pull-requests: write` on your own `GITHUB_TOKEN`. A run that did not produce a verified fix opens nothing. See *Opening a pull request*. |
 | `notify-url` | `''` | **Opt-in, off by default.** A URL to POST the run's facts to when it established something or stated a finding. A `hooks.slack.com` URL gets one sentence in Slack's `{text}` shape. Sent from your runner to your URL; nothing reaches Credda, and the report itself is never sent. A failure cannot fail your job. See *Notifying a channel*. |
@@ -814,7 +868,7 @@ If you have pinned either input explicitly, nothing here affects you.
 | `security-reach` | security | One line of JSON: `limited`, `functions`, `probes` by verdict, `sourceFiles`, `partial` and `packages`. `limited` is true when the run proved nothing and could not exercise the code. `partial` is true when part of what was in scope was not exercised. `packages` holds a workspace's package counts, or `null`. A field the engine did not write is `null`. See *What this run reached* and *Monorepos*. |
 | `security-report-path` | security | With `keep-report` on, a directory on the runner holding `security.json`, `security.md` and the SARIF files, for `actions/upload-artifact`. Empty otherwise. |
 | `engine-version` | either | The engine version this run verified and executed, from `engine.lock.json`. The same number as the action's own release. |
-| `should-post` | either | Whether a comment was posted. One predicate, computed in `run.mjs`, read by the posting step. `false` in `discover` and `sweep`, which run on a push and have no issue to comment on. |
+| `should-post` | either | Whether a comment was posted. One predicate, computed in `run.mjs`, read by the posting step. `false` in `discover` and `sweep`, which run on a push and have no issue to comment on, and in `security`, whose `pr-comment` does not use it. |
 | `candidates` | discover, sweep | How many candidates the run produced. In `sweep`, how many discovery wrote before the `max-candidates` cap. |
 | `stated-findings` | discover, sweep | In `discover`, findings settled by reading. In `sweep`, the count of candidates that reached a verified change -- the run's real yield. |
 | `investigation-id` | investigate | The investigation id, for `credda inspect` / `credda report`. |
@@ -845,7 +899,9 @@ If you have pinned either input explicitly, nothing here affects you.
   so it asks for neither, and the token it holds cannot write to your
   repository whatever happens inside the engine. Those two scopes are needed
   only by the opt-in `open-pull-request` feature, which is off unless you turn
-  it on and which is documented in *Opening a pull request* below. `id-token: write` is the
+  it on and which is documented in *Opening a pull request* below. Security
+  mode's opt-in `pr-comment` needs `pull-requests: write` alone, to post one
+  comment; see *One comment on the pull request*. `id-token: write` is the
   price of the engine no longer being published in this repository; it lets the
   job mint a token saying which repository it is and grants no access to
   anything of yours. See *Why `id-token: write`* above,
@@ -1137,6 +1193,8 @@ because that list is what somebody reads before they open the log.
 | `open-pull-request: 'true'`, and the org forbids Actions opening pull requests | *Open a pull request with the verified fix* | An admin turns on *Allow GitHub Actions to create and approve pull requests* under Settings -> Actions -> General. The branch was pushed; anyone can open the proposal by hand meanwhile. |
 | `open-pull-request: 'true'` without `contents: write` / `pull-requests: write` | *Open a pull request with the verified fix* | Add both to your workflow's `permissions:` block. The message names them. The report comment is already posted by then. |
 | `open-pull-request: 'true'`, and your checkout ran with `persist-credentials: false` | *Open a pull request with the verified fix* | Drop that setting on this workflow's `actions/checkout` step, or configure a credential for `origin` yourself. It removes the token git pushes with, and Credda has none of its own to fall back on. Adding scopes will not fix it, so the message says that rather than quoting git. |
+| `pr-comment: 'true'` without `pull-requests: write` | none | Add it to your workflow's `permissions:` block. The *Run Credda* log has a warning naming it. The job result does not change. |
+| `pr-comment: 'true'` on a pull request from a fork | none | Nothing. The token is read-only there, so nothing is attempted, and the log says so. |
 | `open-pull-request: 'true'` and the run proved no fix | none | Nothing. No pull request is opened, the job stays green, and the job summary says which of the conditions was not met. |
 
 A run that reproduces nothing is **not** a failure: the job is green, the report
@@ -1284,8 +1342,9 @@ and a second or so of work.
 ```
 action.yml                 the action metadata (root, so it can be listed)
 run.mjs                    the runner: event in, report out. Dispatches the five
-                           modes; imports sweep.mjs for the sweep branch and
-                           security-fix.mjs for security mode's fix input
+                           modes; imports sweep.mjs for the sweep branch,
+                           security-fix.mjs for security mode's fix input and
+                           pr-comment.mjs for its pr-comment input
 labels.mjs                 which issue labels the action acts on: the `credda`
                            default, `*`, and the deprecated `codereef` alias.
                            Imported by run.mjs; never a step of its own
@@ -1294,6 +1353,10 @@ security-fix.mjs           security mode with fix on: writes the engine's fix
                            FIX_PROVEN patch through deliver-core.mjs, then records
                            what delivery did for the Slack, Linear and Jira steps.
                            Imported by run.mjs; never a step of its own
+pr-comment.mjs             security mode with pr-comment on: the fingerprint, the
+                           fork check, and the one comment it posts, edits or
+                           leaves alone through the GitHub API, with a fetch
+                           handed in. Imported by run.mjs; never a step of its own
 sweep.mjs                  the sweep orchestration: discover, reproduce each
                            candidate up to max-candidates, and open a pull request
                            per verified fix through the shared delivery code.
@@ -1382,6 +1445,9 @@ test/fake-fetch.mjs        loaded only by that test with `--import`: sends each
                            summary line per class, and hostile text in
                            security.json, with run.mjs run against a stand-in
                            engine. No network; `node --test` runs it
+.github/pr-comment.test.mjs  node:test over pr-comment.mjs against a fake GitHub
+                           API, and over run.mjs with pr-comment on against a
+                           local server. No network; `node --test` runs it
 .github/security-reach.test.mjs  node:test over what a security run reached: the
                            summary section, the limited-reach rule, the
                            security-reach output, keep-report and the Slack line,

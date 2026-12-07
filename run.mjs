@@ -126,6 +126,7 @@ import {
   unprovenSection,
   workspaceReach,
 } from './findings.mjs';
+import { prCommentPlan, syncSecurityComment } from './pr-comment.mjs';
 import { deliverSecurityFixes, deliveryRecord, fixesSummary } from './security-fix.mjs';
 import { sweep } from './sweep.mjs';
 
@@ -1042,8 +1043,10 @@ function discoverSummary(stated, proposed, finished) {
  * sentence. Every other result (clean, no verdict, a crash of ours) is kept in
  * security.json and never called a finding.
  *
- * Like discover it posts nothing. The findings go to the job summary, and the
+ * By default it posts nothing. The findings go to the job summary, and the
  * SARIF file goes to code scanning through the upload step in action.yml.
+ * With `pr-comment: true` on a pull_request event it keeps one comment on the
+ * pull request that lists only proven findings (pr-comment.mjs).
  *
  * The job stays green whatever was found, so a team can gate on the
  * `security-findings` output when it chooses to. It goes red only when the
@@ -1129,6 +1132,30 @@ async function security() {
       const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(b.attempt.class)) ? b.attempt.class : 'an unnamed class';
       console.log(`::error::The engine said FIX_PROVEN for ${cls} but ${b.why}. Nothing was proposed for it. This is a Credda failure.`);
     }
+  }
+
+  // `pr-comment`: one sticky comment on a pull request, listing only proven
+  // findings, or none. Off by default. Never on a fork's pull request, where the
+  // token is read-only. A refused post is a warning and never fails the job.
+  const plan = prCommentPlan({
+    enabled: env('CREDDA_PR_COMMENT', 'false').trim() === 'true',
+    eventName: process.env['GITHUB_EVENT_NAME'] ?? '',
+    event,
+  });
+  if (plan.act) {
+    const synced = await syncSecurityComment({
+      fetch: globalThis.fetch,
+      apiUrl: env('GITHUB_API_URL', 'https://api.github.com'),
+      token: process.env['GH_TOKEN'] ?? '',
+      repository: env('GITHUB_REPOSITORY'),
+      number: plan.number,
+      result,
+      runUrl: runUrl(),
+      headSha: plan.headSha,
+    });
+    console.log(synced.action === 'failed' ? `::warning::${oneLine(synced.line)}` : synced.line);
+  } else if (plan.reason !== null) {
+    console.log(plan.reason);
   }
 
   output('skipped', 'false');

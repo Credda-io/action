@@ -211,8 +211,9 @@ inputs:
     # exported functions proves again in a fresh container. The package is
     # installed in a container (npm with install scripts off; pip has no such
     # switch), and every probe runs in a container with no network.
-    # Nothing is posted: findings go to the job summary and, unless
-    # `upload-sarif` is 'false', to the repository's code scanning alerts. It
+    # By default nothing is posted: findings go to the job summary and, unless
+    # `upload-sarif` is 'false', to the repository's code scanning alerts.
+    # `pr-comment` adds one comment on a pull request, off by default. It
     # needs a Linux runner with Docker, and `security-events: write` for the
     # upload. See README.md, "Security mode".
     description: >-
@@ -289,6 +290,29 @@ inputs:
       a directory named in the security-report-path output, so your workflow can
       upload them with actions/upload-artifact. They hold the exploit programs.
       Ignored by the other modes.
+    default: "false"
+  pr-comment:
+    # Security mode only, and off by default. On a `pull_request` event, keeps
+    # ONE comment on the pull request, found by the hidden line
+    # `<!-- credda:security -->` and edited in place on each run. It lists only
+    # findings an exploit proved, each with a fingerprint built from its class,
+    # package, file and function (not its line), the probe's own sentence, and a
+    # link to the run whose job summary holds the full report. A run that proves
+    # nothing posts nothing, unless an earlier comment exists: then that comment
+    # is edited to say the earlier findings no longer prove.
+    #
+    # It needs `pull-requests: write` in YOUR workflow's `permissions:` block.
+    # That scope is not in the "Least privilege" block at the top of this file,
+    # for the same reason the open-pull-request scopes are not: a default
+    # install does not use it. On a pull request from a fork GitHub gives the
+    # job a read-only token, so nothing is attempted and the log says why. A
+    # refused post is a warning, never a failed job.
+    description: >-
+      In security mode on a pull_request event, keep one comment on the pull
+      request listing only proven findings, edited in place on each run. Posts
+      nothing when nothing is proven and there is no earlier comment. Needs
+      pull-requests: write in your workflow's permissions. Never posts on a pull
+      request from a fork. Ignored by the other modes.
     default: "false"
   max-files:
     # Discover and sweep mode. The walk is over a customer's whole checkout and a
@@ -505,8 +529,9 @@ inputs:
     # On a default install none of that is reachable: `open-pull-request` is
     # off, nothing pushes, and this token posts one comment.
     description: >-
-      Token for the report comment, and -- only when open-pull-request is on --
-      for the gh calls that open the proposal. The branch itself is pushed with
+      Token for the report comment, for security mode's pr-comment when it is
+      on, and -- only when open-pull-request is on -- for the gh calls that open
+      the proposal. The branch itself is pushed with
       the credential actions/checkout persisted, not with this value.
     default: ${{ github.token }}
   comment:
@@ -729,7 +754,7 @@ outputs:
     description: Investigate mode only. Terminal outcome, e.g. REPRODUCED_AND_DIAGNOSED or NO_RUNNABLE_CHECK.
     value: ${{ steps.credda.outputs.outcome }}
   should-post:
-    description: Whether a comment was posted. One predicate, computed in run.mjs. Always false in discover, sweep and security.
+    description: Whether the report comment was posted on the issue. One predicate, computed in run.mjs. Always false in discover, sweep and security; security mode's pr-comment does not use it.
     value: ${{ steps.credda.outputs.should-post }}
   established:
     description: >-
@@ -889,8 +914,9 @@ runs:
         # Sweep opens its pull requests from THIS step, in-process, because a
         # composite action cannot loop the separate delivery step over an unknown
         # number of candidates. Security mode with `fix` does the same for its
-        # proven fixes. `gh` reads this token from the environment; no
-        # script reads it by name. The other modes ignore it (investigate's
+        # proven fixes. `gh` reads this token from the environment, and
+        # run.mjs reads it by name only for security mode's `pr-comment`,
+        # to post or edit that one comment. The other modes ignore it (investigate's
         # single proposal is still opened by the dedicated delivery step below,
         # which sets its own GH_TOKEN). The branch is pushed with the credential
         # actions/checkout persisted, not with this value -- exactly as the
@@ -914,6 +940,9 @@ runs:
         # Security mode's keep-report; run.mjs copies the report files and names
         # the directory in security-report-path.
         CREDDA_KEEP_REPORT: ${{ inputs.keep-report }}
+        # Security mode's pr-comment; run.mjs posts or edits the one comment
+        # with GH_TOKEN above, on a pull_request event from the same repository.
+        CREDDA_PR_COMMENT: ${{ inputs.pr-comment }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         # Your own OpenAI-compatible model. See the comment above model-base-url
         # for why any of the three names the provider outright.

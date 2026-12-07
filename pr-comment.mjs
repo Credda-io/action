@@ -1,0 +1,256 @@
+// One proven pull request comment, or none, for `mode: security`.
+//
+// The rules, in the order they are checked:
+//   * Off by default. `pr-comment: true` turns it on, and only a `pull_request`
+//     event has a pull request to comment on. Any other event says why in one
+//     log line and makes no request.
+//   * Never on a fork's pull request. GitHub gives that job a read-only token,
+//     so a post would fail; the run says why and makes no request.
+//   * One comment per pull request, found by MARKER on its first line and
+//     written by a bot (or by the token's own user, for a personal token). A
+//     person who pastes the marker into their own comment does not make it ours.
+//   * Only PROVEN findings are listed. A clean run with no earlier comment
+//     posts nothing. A clean run with an earlier comment edits it to say the
+//     earlier findings no longer prove.
+//   * It never fails the job. One attempt per request, a 10 s timeout, no
+//     redirects. Every failure is one line, and nothing here throws.
+//
+// The token is never in a returned line: only status codes and this file's own
+// words are.
+//
+// Everything here is a function of values plus a `fetch` handed in, so
+// .github/pr-comment.test.mjs runs it against a fake GitHub API.
+
+import { createHash } from 'node:crypto';
+
+import { codeSpan, findingPackage, NOTHING_PROVEN, oneLine, packageWords, partialReach, plain, reachWarning, siteText } from './findings.mjs';
+
+/** The hidden first line that names Credda's comment. */
+export const MARKER = '<!-- credda:security -->';
+
+const TIMEOUT_MS = 10_000;
+/** The most comment pages read: 10 pages of 100. */
+const MAX_PAGES = 10;
+/** The most fingerprints listed in full. The rest are counted and left on the job summary. */
+export const MAX_LISTED = 20;
+/** The most fingerprints the hidden lines carry. */
+const MAX_REMEMBERED = 50;
+
+const FINGERPRINT = /^csec-[0-9a-f]{16}$/;
+
+/**
+ * A finding's fingerprint: one token from its class, its package, its file and
+ * its function. Not its line number, so a finding that moves down a file when
+ * code is added above it keeps its fingerprint. Two findings of one class in
+ * one file and function share one.
+ */
+export function securityFingerprint(finding, result) {
+  const parts = [
+    String(finding?.class ?? ''),
+    findingPackage(finding, result),
+    String(finding?.site?.file ?? ''),
+    typeof finding?.fuzz?.function === 'string' ? finding.fuzz.function : '',
+  ];
+  return `csec-${createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16)}`;
+}
+
+/**
+ * Whether to act on this event, before any request is made.
+ * Returns `{ act: true, number, headSha }` or `{ act: false, reason }`, where
+ * `reason` is null when the input is off (nothing to say) and one sentence otherwise.
+ */
+export function prCommentPlan({ enabled, eventName, event }) {
+  if (!enabled) return { act: false, reason: null };
+  if (eventName !== 'pull_request') {
+    return { act: false, reason: `pr-comment is on, but this run's event is ${eventName ? `'${oneLine(eventName).slice(0, 40)}'` : 'not named'}, not 'pull_request', so there is no pull request to comment on.` };
+  }
+  const pr = event?.pull_request;
+  const number = pr?.number;
+  if (!Number.isInteger(number) || number <= 0) {
+    return { act: false, reason: 'pr-comment is on, but the event has no pull request number, so nothing was posted.' };
+  }
+  const head = pr?.head?.repo?.full_name;
+  const base = pr?.base?.repo?.full_name;
+  if (typeof head !== 'string' || typeof base !== 'string' || head.toLowerCase() !== base.toLowerCase()) {
+    return { act: false, reason: 'pr-comment is on, but this pull request comes from a fork. GitHub gives a fork\'s pull request a read-only token, so Credda does not try to comment. The findings are on the job summary.' };
+  }
+  const sha = String(pr?.head?.sha ?? '');
+  return { act: true, number, headSha: /^[0-9a-f]{40}$/.test(sha) ? sha : '' };
+}
+
+/**
+ * The proven findings, one entry per fingerprint, in the engine's order.
+ * `count` is how many proven findings share the fingerprint.
+ */
+export function provenEntries(result) {
+  const findings = Array.isArray(result?.findings) ? result.findings : [];
+  const byFp = new Map();
+  for (const f of findings) {
+    const fp = securityFingerprint(f, result);
+    const seen = byFp.get(fp);
+    if (seen) seen.count += 1;
+    else byFp.set(fp, { fingerprint: fp, finding: f, count: 1 });
+  }
+  return [...byFp.values()];
+}
+
+/** The fingerprints in a comment's hidden lines: `proven` this comment listed and `gone` it said no longer prove. */
+export function readHidden(body) {
+  const read = (name) => {
+    const m = String(body ?? '').match(new RegExp(`^<!-- credda:${name}((?: [a-z0-9-]+)*) -->$`, 'm'));
+    return m ? m[1].trim().split(' ').filter((t) => FINGERPRINT.test(t)) : [];
+  };
+  return { proven: read('proven'), gone: read('gone') };
+}
+
+const hiddenLine = (name, fps) => `<!-- credda:${name}${fps.slice(0, MAX_REMEMBERED).map((f) => ` ${f}`).join('')} -->`;
+const fpList = (fps) => fps.slice(0, MAX_LISTED).map((f) => `\`${f}\``).join(', ') + (fps.length > MAX_LISTED ? ` and ${fps.length - MAX_LISTED} more` : '');
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** One finding as a list item. Text from the scanned repository is a code span or escaped. */
+function entryLines({ fingerprint, finding, count }, result) {
+  const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(finding.class)) ? finding.class : 'UNNAMED_CLASS';
+  const cwe = /^CWE-[0-9]{1,5}$/.test(String(finding.cwe)) ? ` (${finding.cwe})` : '';
+  const site = siteText(finding.site, (s) => codeSpan(oneLine(s).slice(0, 200)));
+  const fn = typeof finding.fuzz?.function === 'string' && finding.fuzz.function !== '' ? ` through ${codeSpan(oneLine(finding.fuzz.function).slice(0, 120))}` : '';
+  const pkg = packageWords(oneLine(findingPackage(finding, result)).slice(0, 200), codeSpan);
+  const lines = [`- **${cls}**${cwe}${site ? ` ${site}` : ''}${fn}${pkg ? ` ${pkg}` : ''}`, `  Fingerprint \`${fingerprint}\`${count > 1 ? `, shared by ${count} proven findings` : ''}.`];
+  if (finding.sentence) lines.push(`  ${plain(String(finding.sentence).replace(/^Error: /, ''), 500)}`);
+  return lines;
+}
+
+/**
+ * The comment body, or null when there is nothing to say: no proven finding
+ * and no earlier comment. `earlier` is the earlier comment's body, or null.
+ */
+export function commentBody({ result, earlier, runUrl, headSha }) {
+  const entries = provenEntries(result);
+  const now = entries.map((e) => e.fingerprint);
+  if (entries.length === 0 && earlier === null) return null;
+  const before = earlier === null ? { proven: [], gone: [] } : readHidden(earlier);
+  const gone = [...new Set([...before.proven, ...before.gone])].filter((f) => !now.includes(f));
+  const commit = headSha ? ` The pull request's head was \`${headSha.slice(0, 7)}\` when this run started.` : '';
+  const where = `The full report is on the job summary of [this run](${runUrl}).`;
+  const lines = [MARKER, hiddenLine('proven', now), hiddenLine('gone', gone), ''];
+  if (entries.length > 0) {
+    const n = (result.findings ?? []).length;
+    lines.push(`### Credda security: ${plural(n, 'proven finding')}`, '');
+    lines.push('Each finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.', '');
+    for (const e of entries.slice(0, MAX_LISTED)) lines.push(...entryLines(e, result), '');
+    if (entries.length > MAX_LISTED) {
+      // The job summary lists findings, not these fingerprints, so the rest are counted as findings.
+      const rest = entries.slice(MAX_LISTED).reduce((n, e) => n + e.count, 0);
+      lines.push(`${plural(rest, 'more proven finding')} ${rest === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
+    }
+    if (gone.length > 0) {
+      lines.push(`No longer proven on this run: ${fpList(gone)}.`, '');
+      // A finding in code this run did not exercise was not tested, so its absence is not a fix.
+      if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run,** so a finding no longer proven may not have been tested. The job summary says what was not exercised.', '');
+    }
+  } else {
+    lines.push('### Credda security: the earlier findings no longer prove', '');
+    lines.push(
+      gone.length > 0
+        ? `An earlier run listed ${fpList(gone)} here. On this run no exploit proved ${gone.length === 1 ? 'it' : 'them'} again.`
+        : 'An earlier run listed findings here. On this run no exploit proved them again.',
+      '',
+    );
+    const warning = reachWarning(result);
+    if (warning !== null) lines.push(`**${warning.lead}** ${warning.why}`, '');
+    else if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run.** The job summary says what.', '');
+    lines.push(NOTHING_PROVEN, '');
+  }
+  lines.push(`${where}${commit} Credda edits this comment in place on each run.`, '');
+  return lines.join('\n');
+}
+
+/** One GitHub API request. Returns `{ status, json }`; a network failure is `{ status: 0, said }`. */
+async function call(fetch, url, { method = 'GET', token, body, timeoutMs }) {
+  try {
+    const response = await fetch(url, {
+      method,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'credda-action',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const raw = await response.text().catch(() => '');
+    let json = null;
+    try {
+      json = raw === '' ? null : JSON.parse(raw);
+    } catch {
+      json = null;
+    }
+    return { status: response.status, json };
+  } catch (error) {
+    const code = error?.cause?.code ?? error?.code;
+    return { status: 0, said: `${error?.name ?? 'Error'}${code ? ` ${code}` : ''}` };
+  }
+}
+
+function refused(what, r) {
+  // 'read' is the list of comments, not Credda's comment, which may not exist yet.
+  const lead = what === 'read' ? "The pull request's comments could not be read, so no comment was posted" : `The pull request comment was not ${what}`;
+  if (r.status === 0) return `${lead}: the request to GitHub failed (${oneLine(r.said).slice(0, 80)}). This run is unaffected.`;
+  const why = r.status === 403 || r.status === 404
+    ? ' The workflow needs `pull-requests: write` in its permissions block.'
+    : '';
+  return `${lead}: GitHub answered ${r.status}.${why} This run is unaffected.`;
+}
+
+/**
+ * Posts, edits or leaves alone Credda's one comment on a pull request.
+ * Returns `{ action, line }`: action is 'posted', 'updated', 'unchanged',
+ * 'none' (nothing to say) or 'failed'. Never throws.
+ */
+export async function syncSecurityComment({ fetch, apiUrl, token, repository, number, result, runUrl, headSha = '', timeoutMs = TIMEOUT_MS }) {
+  try {
+    if (!token) return { action: 'failed', line: 'The pull request comment was not posted: no GitHub token reached this step. This run is unaffected.' };
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(String(repository))) return { action: 'failed', line: 'The pull request comment was not posted: GITHUB_REPOSITORY is not owner/name. This run is unaffected.' };
+    const api = String(apiUrl || 'https://api.github.com').replace(/\/+$/, '');
+    const opts = { token, timeoutMs };
+
+    // Find the earlier comment: the marker on its first line, written by a bot or
+    // by this token's own user. The token's user is asked for only when a marker
+    // comment by a person exists; GITHUB_TOKEN cannot answer it, and need not.
+    let earlier = null;
+    let viewer;
+    for (let page = 1; page <= MAX_PAGES && earlier === null; page += 1) {
+      const r = await call(fetch, `${api}/repos/${repository}/issues/${number}/comments?per_page=100&page=${page}`, opts);
+      if (r.status !== 200 || !Array.isArray(r.json)) return { action: 'failed', line: refused('read', r) };
+      for (const c of r.json) {
+        if (typeof c?.body !== 'string' || !c.body.startsWith(MARKER) || !Number.isInteger(c?.id)) continue;
+        if (c.user?.type !== 'Bot') {
+          if (viewer === undefined) {
+            const me = await call(fetch, `${api}/user`, opts);
+            viewer = me.status === 200 && typeof me.json?.login === 'string' ? me.json.login : null;
+          }
+          if (viewer === null || c.user?.login !== viewer) continue;
+        }
+        earlier = c;
+        break;
+      }
+      if (r.json.length < 100) break;
+    }
+
+    const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha });
+    if (body === null) return { action: 'none', line: 'No exploit proved a finding and there is no earlier Credda comment, so nothing was posted on the pull request.' };
+    if (earlier !== null) {
+      if (earlier.body === body) return { action: 'unchanged', line: 'The Credda comment on the pull request already says this.' };
+      const r = await call(fetch, `${api}/repos/${repository}/issues/comments/${earlier.id}`, { ...opts, method: 'PATCH', body: { body } });
+      if (r.status !== 200) return { action: 'failed', line: refused('updated', r) };
+      return { action: 'updated', line: `Updated the Credda comment on pull request #${number}.` };
+    }
+    const r = await call(fetch, `${api}/repos/${repository}/issues/${number}/comments`, { ...opts, method: 'POST', body: { body } });
+    if (r.status !== 201) return { action: 'failed', line: refused('posted', r) };
+    return { action: 'posted', line: `Posted the Credda comment on pull request #${number}.` };
+  } catch (error) {
+    return { action: 'failed', line: `The pull request comment was not posted: ${oneLine(error?.name ?? 'Error')}. This run is unaffected.` };
+  }
+}
