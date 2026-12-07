@@ -72,7 +72,7 @@ describe('extraProbesLines', () => {
 });
 
 /** run.mjs in security mode against a stand-in engine. */
-function runSecurity({ extra = '', engineVersion = '0.1.18', probes = [], inherited = {}, report = {}, fix = false }) {
+function runSecurity({ extra = '', engineVersion = '0.1.18', probes = [], inherited = {}, report = {}, fix = false, metering = null, meteringUrl = '', event = null }) {
   const root = mkdtempSync(join(tmpdir(), 'credda-extra-'));
   roots.push(root);
   const engine = join(root, 'engine');
@@ -84,9 +84,20 @@ function runSecurity({ extra = '', engineVersion = '0.1.18', probes = [], inheri
     'const args = process.argv.slice(2);',
     `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /_PROBE$/.test(k))) }));`,
     "const out = args[args.indexOf('--out') + 1];",
-    `writeFileSync(join(out, 'security.json'), JSON.stringify(${JSON.stringify({ schemaVersion: 1, engineVersion, probes, findings: [], ...report })}));`,
+    // `report: null` stands in for an engine that exits without a result.
+    report === null
+      ? 'process.exit(3);'
+      : `writeFileSync(join(out, 'security.json'), JSON.stringify(${JSON.stringify({ schemaVersion: 1, engineVersion, probes, findings: [], ...report })}));`,
     '',
   ].join('\n'));
+  // A stand-in metering client, when a test passes its source. Absent, the
+  // bundle is absent too, as in every test that does not set a metering-url.
+  if (metering !== null) writeFileSync(join(engine, 'bundle', 'metering.mjs'), metering);
+  let eventPath = '';
+  if (event !== null) {
+    eventPath = join(root, 'event.json');
+    writeFileSync(eventPath, JSON.stringify(event));
+  }
   const ws = join(root, 'ws');
   mkdirSync(ws);
   const summary = join(root, 'summary.md');
@@ -108,6 +119,10 @@ function runSecurity({ extra = '', engineVersion = '0.1.18', probes = [], inheri
       GITHUB_OUTPUT: output,
       GITHUB_STEP_SUMMARY: summary,
       GITHUB_REPOSITORY: 'acme/widgets',
+      GITHUB_REPOSITORY_OWNER: 'acme',
+      GITHUB_ACTOR: 'octocat',
+      CREDDA_METERING_URL: meteringUrl,
+      ...(eventPath === '' ? {} : { GITHUB_EVENT_PATH: eventPath }),
     },
   });
   let engineSaw = null;
@@ -116,7 +131,7 @@ function runSecurity({ extra = '', engineVersion = '0.1.18', probes = [], inheri
   } catch {
     engineSaw = null;
   }
-  return { ...r, summary: readFileSync(summary, 'utf8'), engineSaw };
+  return { ...r, root, summary: readFileSync(summary, 'utf8'), engineSaw };
 }
 
 describe('run.mjs with extra-probes', () => {
@@ -203,5 +218,106 @@ describe('run.mjs with hostile text in security.json', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.summary, /This engine may not have it/);
     assert.doesNotMatch(r.summary, /<img/);
+  });
+});
+
+/*
+ * Security runs report one metering receipt, as investigate and triage do, so
+ * they reach the seat count and the run quota. The stand-in client below writes
+ * what it was given to a file beside itself; the real one is the engine's
+ * bundle/metering.mjs (core packages/metering/src/client.ts).
+ */
+describe('run.mjs security mode reports a metering receipt', () => {
+  const URL_ = 'https://backend.credda.io/v1/runs';
+  const client = (behaviour) => [
+    "import { appendFileSync } from 'node:fs';",
+    "const log = new URL('../metering-calls.jsonl', import.meta.url);",
+    "export async function buildRunReport(facts) { appendFileSync(log, JSON.stringify({ call: 'build', facts }) + '\\n'); return { built: true, ...facts }; }",
+    'export async function reportRun(report, options) {',
+    "  appendFileSync(log, JSON.stringify({ call: 'report', report, options }) + '\\n');",
+    behaviour === 'throw'
+      ? "  throw new Error('metering endpoint unreachable');"
+      : behaviour === '402'
+        ? "  return { entitlement: 'payment-required', recorded: false };"
+        : "  return { entitlement: 'allowed', recorded: true };",
+    '}',
+    '',
+  ].join('\n');
+  const calls = (root) => {
+    try {
+      return readFileSync(join(root, 'engine', 'metering-calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    } catch {
+      return [];
+    }
+  };
+  const proven = { id: 'PROTOTYPE_POLLUTION@src/a.js:1', class: 'PROTOTYPE_POLLUTION', cwe: 'CWE-1321', sentence: 's', program: 'p' };
+
+  it('sends one receipt with SECURITY_PROVEN when a finding was proven, to the metering-url, with the licence on a private repository', () => {
+    const r = runSecurity({
+      report: { findings: [proven] },
+      metering: client('ok'),
+      meteringUrl: URL_,
+      event: { repository: { private: true } },
+      inherited: { CREDDA_LICENSE: 'test-licence-value' },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const seen = calls(r.root);
+    assert.deepEqual(seen.map((c) => c.call), ['build', 'report']);
+    const { facts } = seen[0];
+    assert.equal(facts.outcome, 'SECURITY_PROVEN');
+    assert.equal(facts.org, 'acme');
+    assert.equal(facts.repo, 'acme/widgets');
+    assert.equal(facts.actor, 'octocat');
+    assert.equal(facts.isPrivate, true);
+    assert.equal(facts.licenseKey, 'test-licence-value');
+    assert.deepEqual(seen[1].options, { endpoint: URL_ });
+    assert.match(r.stdout, /^Metering: entitlement allowed, recorded yes\.$/m);
+  });
+
+  it('says SECURITY_NOTHING_PROVEN, never a clean result, when nothing was proven', () => {
+    const r = runSecurity({ metering: client('ok'), meteringUrl: URL_, event: { repository: { private: false } } });
+    assert.equal(r.status, 0, r.stderr);
+    const [build] = calls(r.root);
+    assert.equal(build.facts.outcome, 'SECURITY_NOTHING_PROVEN');
+    assert.equal(build.facts.isPrivate, false);
+  });
+
+  it('the outcome tokens fit the metering protocol, so the server does not refuse them as bad-outcome', () => {
+    // backend src/lib/metering/protocol.ts OUTCOME_TOKEN, and core's copy.
+    for (const t of ['SECURITY_PROVEN', 'SECURITY_NOTHING_PROVEN']) assert.match(t, /^[A-Z][A-Z0-9_]{0,39}$/);
+  });
+
+  it('a metering client that throws does not change the job: green, summary and outputs written', () => {
+    const r = runSecurity({ report: { findings: [proven] }, metering: client('throw'), meteringUrl: URL_ });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^Metering was skipped: metering endpoint unreachable$/m);
+    assert.match(r.summary, /### 1 proven finding/);
+    assert.match(readFileSync(join(r.root, 'output'), 'utf8'), /^security-findings=1$/m);
+  });
+
+  it('a 402 from the meter does not stop or change a security run', () => {
+    const r = runSecurity({ report: { findings: [proven] }, metering: client('402'), meteringUrl: URL_, event: { repository: { private: true } } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.summary, /### 1 proven finding/);
+    assert.match(readFileSync(join(r.root, 'output'), 'utf8'), /^security-findings=1$/m);
+  });
+
+  it("metering-url: '' makes no call and does not load the client", () => {
+    const r = runSecurity({ metering: client('ok'), meteringUrl: '' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(calls(r.root), []);
+    assert.match(r.stdout, /metering-url is empty, so no receipt was reported/);
+  });
+
+  it('a plaintext metering-url sends nothing', () => {
+    const r = runSecurity({ metering: client('ok'), meteringUrl: 'http://backend.credda.io/v1/runs' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(calls(r.root), []);
+  });
+
+  it('a run whose engine did not finish reports no receipt, as investigate does', () => {
+    const r = runSecurity({ metering: client('ok'), meteringUrl: URL_, report: null });
+    assert.notEqual(r.status, 0);
+    assert.deepEqual(calls(r.root), []);
   });
 });

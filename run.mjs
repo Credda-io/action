@@ -1080,6 +1080,16 @@ async function security() {
   const { findings, probes, fuzzed } = securityCounts(result);
   const sarif = join(out, 'security.sarif');
 
+  // One receipt per run, as investigate and triage report theirs. Security used
+  // to report none, so its runs never reached the seat count or the run quota.
+  // The receipt is reported only once a result was read, as investigate does.
+  // The entitlement is not consulted: on a private repository the engine
+  // endpoint already refused to serve the engine without a licence, and the
+  // security mode posts no decline reply for it to gate. `meter()` fails open
+  // and never throws, so nothing here can change this job's outcome.
+  // NOTHING_PROVEN, not CLEAN: no proven finding does not mean a clean repository.
+  await meter(findings.length > 0 ? 'SECURITY_PROVEN' : 'SECURITY_NOTHING_PROVEN');
+
   writeSummary(securitySummary(findings, probes, fuzzed, result));
   if (extra.names.length > 0) {
     writeSummary(['### Extra probe classes', '', ...extraProbesLines(extra.names, result), '', ''].join('\n'));
