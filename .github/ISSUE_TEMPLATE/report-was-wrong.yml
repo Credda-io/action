@@ -7,7 +7,7 @@ body:
       value: |
         ## Read this part first. It is not boilerplate.
 
-        **In investigate and triage mode, Credda is handed a bug report. Almost
+        **In investigate and triage mode, Achilles is handed a bug report. Almost
         everything it can establish there is decided by what that report
         contains**, and the most common reason such a run
         comes back with nothing useful is that the report it was given had no
@@ -21,7 +21,7 @@ body:
         annotation that is itself prose, a REPL transcript with no literal
         output. Not a wrong claim. No claim.
 
-        So before filing here, **read the issue body Credda was given** and ask
+        So before filing here, **read the issue body Achilles was given** and ask
         whether it contains a thing to run and a value that thing produced. If it
         does not, this is not a defect in the action, and the fix is upstream of
         it. `npx repro-check` will tell you the same thing in a second, and it
@@ -93,7 +93,7 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: What Credda reported
+      label: What Achilles reported
       description: >
         The comment it posted, or the job summary if it posted nothing. The
         summary is written on every run, including runs that established
