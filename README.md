@@ -1,17 +1,21 @@
-# Credda
+# Credda GitHub Action
 
-**Label an issue. Get back the fix.**
+Run Credda in GitHub Actions: Cybersecurity and Quality Assurance for the Agentic Era.
 
-You label a bug report or a security vulnerability. Credda reproduces the
-failure, diagnoses the cause, writes the patch, proves it with a test that fails
-before and passes after, and hands back a diff. Opening a pull request is
-`open-pull-request` below: opt-in, off by default. It proposes. It never merges.
+- **Status:** Live. Public. Pin `Credda-io/action@v1`. Default branch `main`.
+- **How to run:** add the workflow in [Setup](#setup) to your repository. A public repository needs no signup; a private one needs a licence.
+- **How to test:** no install. `node .github/check-shipped.mjs`, `ruby .github/check-manifest.rb`, and `node --test` over the `.github/*.test.mjs` and `test/*.test.mjs` files, as `.github/workflows/ci.yml` runs them. The OIDC success path runs only in `smoke.yml` on GitHub.
+- **Owner:** Engineering: Martin Muskov
+- **Links:** [Confluence home](https://credda.atlassian.net/wiki/spaces/credda/overview), [Jira Engineering board](https://credda.atlassian.net/jira/software/projects/EN/boards)
 
-That first sentence used to read "Credda finds the bugs and security
-vulnerabilities in a company's production and QA environments". Nothing in this
-Action goes looking: the workflow below is triggered by a label, and the
-`issue-body` it passes is the human description everything downstream depends
-on. ADR 0024 in the engine repository amends the sentence at its source.
+In `security` mode a finding counts only when an exploit proved it. In
+`discover` mode Credda reads your source and runs nothing, so it reports stated
+findings and unrun candidates, never proven ones. In `investigate` mode you
+label a bug report or a security vulnerability and Credda reproduces the
+failure and diagnoses the cause; a patch proven by a test needs your own model
+key and is not measured yet on real code. See [Five modes](#five-modes).
+Opening a pull request is `open-pull-request` below: opt-in, off by default.
+It proposes. It never merges.
 
 This repository is the GitHub Action that runs it in your own CI. The product
 is at [credda.io](https://credda.io), and the
@@ -1372,7 +1376,8 @@ test/fake-fetch.mjs        loaded only by that test with `--import`: sends each
                            three public monorepos, and where they came from
 .github/ISSUE_TEMPLATE/    the two reports worth having: an install that failed,
                            and a run whose report was wrong
-.github/PULL_REQUEST_TEMPLATE.md
+.github/CODEOWNERS         who reviews: the engineering owners
+.github/pull_request_template.md  what every pull request states
 .github/SECURITY.md        where to send a vulnerability, and what to expect back
 ```
 
