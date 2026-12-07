@@ -5,6 +5,18 @@ recorded in `engine.lock.json` and the release notes of each tag.
 
 ## Unreleased
 
+### Changed: the Action's display name is Achilles
+
+- **Before:** the Marketplace name, step names and the job summary headers
+  for discovery, sweep, pull requests and integrations said Credda.
+- **Now:** they say Achilles. The security summary header still says
+  `## Credda security` for now.
+- **What to do:** nothing. The install reference `Credda-io/action@v1`, every
+  input and output name, the `credda` label, the `metering-url` and
+  `engine-url` defaults and the `CREDDA_*` variables are unchanged. A workflow
+  that matches on the old summary header text (for example `## Credda
+  discovery`) needs the new text.
+
 ### Added: `ci-verdict`, labels for failed jobs on the job summary (off by default)
 
 - **Before:** the action said nothing about the other jobs in a run.

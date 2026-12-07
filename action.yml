@@ -148,10 +148,11 @@
 # verified change at all. The report still leads with what it could NOT
 # establish, and a run that proves nothing proposes nothing.
 
-name: Credda
+name: Achilles
 description: >-
-  Runs Credda in your CI. Security mode reports only findings an exploit proved
-  in a no-network sandbox; other modes discover, triage and reproduce issues.
+  Code security and quality for the agentic era, in your CI. Security mode
+  reports only findings an exploit proved in a no-network sandbox; other modes
+  discover, triage and reproduce issues.
   Opens pull requests only if you ask, and never merges one.
 
 # The Marketplace listing badge. GitHub draws it from a Feather icon and one of
@@ -161,9 +162,9 @@ description: >-
 # exploit proved in a sandbox, or a reported failure reproduced. The icons that
 # would look better on a listing card -- 'crosshair', 'search', 'zap' -- each
 # promise locating or acting on something without running it, and a badge is a
-# claim like any other. 'blue' is the product's own
-# brand hue (brand #0657D6 light / #5490FA dark), which is the closest the nine
-# allowed names get to it.
+# claim like any other. 'blue' is the product's one accent colour (#0366FB,
+# beside black and white), which is the closest the nine allowed names get to
+# it. GitHub has no way to show the Achilles mark itself on a listing.
 branding:
   icon: repeat
   color: blue
@@ -277,7 +278,7 @@ inputs:
       In security mode, ask your own model for a patch per proven finding class
       and keep only a patch the check-fix gates prove. Needs a model key. With
       open-pull-request on, opens a pull request for each fix the gates proved.
-      Credda never merges. Ignored by the other modes.
+      Achilles never merges. Ignored by the other modes.
     default: "false"
   keep-report:
     # Security mode only, and off by default. Copies the engine's own report
@@ -346,11 +347,11 @@ inputs:
   label:
     description: >-
       In investigate mode, run only when one of these labels was added ('*'
-      accepts any label). In triage mode these are what Credda stays quiet for:
+      accepts any label). In triage mode these are what Achilles stays quiet for:
       an issue opened already carrying one is about to get a full investigation,
       so no triage note is posted on it.
 
-      A comma-separated list; the first entry is the one Credda names when it
+      A comma-separated list; the first entry is the one Achilles names when it
       invites a maintainer to apply a label. The default is `credda`. The old
       CodeReef label, `codereef`, is still accepted wherever `credda` is, with a
       deprecation warning in the run log; a later release drops it (see
@@ -380,7 +381,7 @@ inputs:
     # engine endpoint reads `repository_visibility` out of a claim GitHub
     # signed.
     description: >-
-      Licence key. REQUIRED on a private repository, where Credda will not
+      Licence key. REQUIRED on a private repository, where Achilles will not
       start without one; never needed and never read on a public repository. It
       also enables decline replies on a private repository. Pass a secret, never
       a literal.
@@ -429,10 +430,10 @@ inputs:
     # unreachable, hung, malformed, 500 -- is treated as "carry on".
     description: >-
       Where investigate, triage and security runs each report one run receipt;
-      discover and sweep report none. Defaults to Credda's metering
+      discover and sweep report none. Defaults to Achilles' metering
       endpoint. Set to '' to disable the call outright -- no request of any kind
       is made. Sends salted HMACs of the owner, repository and triggering login
-      (hashed on this runner), an outcome token, a duration, Credda's version,
+      (hashed on this runner), an outcome token, a duration, Achilles' version,
       a public/private flag, and on private repositories only the `license`
       value. Never sends names, URLs, issue text, code, paths, output, branches
       or commit SHAs. A metering failure cannot fail your job.
@@ -455,7 +456,7 @@ inputs:
     # reaches the disk. Pointing it somewhere hostile produces a failed job,
     # not a compromised one.
     description: >-
-      Where to fetch the verified engine artifact. Defaults to Credda's engine
+      Where to fetch the verified engine artifact. Defaults to Achilles' engine
       endpoint. The download is checked against the SHA-256 digest pinned in
       this action's engine.lock.json whatever this is set to.
     # MOVED to `backend.credda.io` on 2026-10-24, with the engine-store cutover,
@@ -483,7 +484,7 @@ inputs:
     # rather than a subscription.
     description: >-
       Optional path on the runner to a mirrored copy of the engine archive. When
-      set, no request is made to Credda and no OIDC token is minted; the copy
+      set, no request is made to Achilles and no OIDC token is minted; the copy
       is verified against the same pinned digest.
     default: ''
   sandbox:
@@ -615,7 +616,7 @@ inputs:
       default install holds a token that cannot write to your repository. Turning
       it on requires you to grant Contents write and Pull requests write on your
       own GITHUB_TOKEN, in your own workflow file. A run that did not produce a
-      verified fix opens nothing, whatever this is set to. Credda never merges.
+      verified fix opens nothing, whatever this is set to. Achilles never merges.
     default: 'false'
   notify-url:
     # OFF BY DEFAULT, AND OFF MEANS NO REQUEST. Empty is the default; the step
@@ -653,9 +654,9 @@ inputs:
       Opt-in. A URL to POST the run's facts to when it established something or
       stated a finding: the investigation id, repository, outcome, count of
       stated findings, whether anything was established, the run's URL, and
-      Credda's version. A hooks.slack.com URL gets the same facts as one
+      Achilles' version. A hooks.slack.com URL gets the same facts as one
       sentence in Slack's {text} shape. Sent from your runner to your URL;
-      nothing reaches Credda. Never carries the report, issue text, code or
+      nothing reaches Achilles. Never carries the report, issue text, code or
       paths. A failure cannot fail your job. Empty (the default) sends nothing.
     default: ''
   slack-webhook-url:
@@ -664,7 +665,7 @@ inputs:
       Block Kit message with the repository, the outcome and the count of proven
       findings. In security mode it lists up to 5 proven findings and links the
       run. Unproven patterns appear only as a count. Sent from your runner to
-      Slack. Nothing is sent to Credda. A failure is reported on the job summary
+      Slack. Nothing is sent to Achilles. A failure is reported on the job summary
       and cannot fail your job. Empty (the default) sends nothing.
     default: ''
   notify-on:
@@ -678,7 +679,7 @@ inputs:
       Opt-in. A Linear API key, mapped from a secret. With linear-team-id,
       security mode files one Linear issue per proven finding and skips any
       already open. Unproven patterns never become issues. Sent from your runner
-      to Linear. Nothing is sent to Credda. Empty (the default) sends nothing.
+      to Linear. Nothing is sent to Achilles. Empty (the default) sends nothing.
     default: ''
   linear-team-id:
     description: The Linear team id the issues are created in. Required with linear-api-key.
@@ -689,7 +690,7 @@ inputs:
       be https on a public host. Needs jira-email, jira-api-token and
       jira-project-key. Security mode files one issue per proven finding and
       skips any already open. Sent from your runner to Jira. Nothing is sent to
-      Credda. Empty (the default) sends nothing.
+      Achilles. Empty (the default) sends nothing.
     default: ''
   jira-email:
     description: The Atlassian account email the API token belongs to, mapped from a secret.
@@ -806,7 +807,7 @@ outputs:
     value: ${{ steps.credda.outputs.deliver }}
   triage-outcome:
     description: >-
-      Triage mode only. 'COMMENT' when Credda had something specific to ask
+      Triage mode only. 'COMMENT' when Achilles had something specific to ask
       for, 'SILENT' when it correctly had nothing to say. Both are successes.
     value: ${{ steps.credda.outputs.triage-outcome }}
   comment-path:
@@ -820,7 +821,7 @@ outputs:
     # it needs saying: without this, "Credda ran and established nothing" and
     # "Credda never started" are the same green tick to whatever comes next.
     description: >-
-      'true' when this event was not one Credda acts on -- the wrong label, the
+      'true' when this event was not one Achilles acts on -- the wrong label, the
       wrong issue action, or an issue opened already labelled -- and 'false'
       when it ran. A skip is a success; the reason is on the job summary.
     value: ${{ steps.credda.outputs.skipped }}
@@ -890,7 +891,7 @@ runs:
     # NOTHING HERE INTERPOLATES ANYTHING UNTRUSTED. Every value is an input or a
     # runner-provided variable, passed through `env:` rather than into a shell
     # expression, exactly as the step below does it.
-    - name: Fetch and verify the Credda engine
+    - name: Fetch and verify the Achilles engine
       id: engine
       shell: bash
       env:
@@ -909,7 +910,7 @@ runs:
     # `${{ github.action_path }}/..` or any other path outside this action.
     # The script takes every path from the environment, so no working-directory
     # is needed or set.
-    - name: Run Credda
+    - name: Run Achilles
       id: credda
       shell: bash
       env:

@@ -972,7 +972,7 @@ async function discover() {
 
 /** The job summary: what is settled, what is not, and what was looked for. */
 function discoverSummary(stated, proposed, finished) {
-  const lines = ['## Credda discovery', ''];
+  const lines = ['## Achilles discovery', ''];
 
   lines.push(
     `Read ${finished.filesRead} file${finished.filesRead === 1 ? '' : 's'}. ` +
