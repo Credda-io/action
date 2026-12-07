@@ -496,8 +496,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Credda-io/action@v1
         with:
-          # Named explicitly. The default, `credda,codereef`, also accepts it,
-          # but the action re-checks the applied label against this input.
+          # Named explicitly. It is also the default, and the action re-checks
+          # the applied label against this input.
           label: credda
           # Optional. Without it the deterministic heuristic provider runs:
           # it reproduces and reports, and cannot reason over prose.
@@ -556,6 +556,22 @@ what the examples above show and what to use in new workflows. Update the old
 reference at your leisure -- when you next touch the file is soon enough. The
 redirect is a courtesy GitHub maintains, not a contract we control, so it is
 worth doing eventually rather than never.
+
+### If your issues use the `codereef` label
+
+Until this change the `label` default was `credda,codereef`, so a repository set up
+under the CodeReef name kept working. The default is now `credda`. A `codereef`
+label is still accepted wherever `credda` is, so nothing goes quiet, but the run log
+shows a warning:
+
+```
+Warning: The 'codereef' label is deprecated. Credda still runs on it for now, but a later release will not. ...
+```
+
+To move: create the `credda` label (`gh label create credda`), relabel open issues,
+and change `codereef` to `credda` in your workflow's `if:` if it names the label. A
+workflow that sets `label: credda,codereef` explicitly gets both with no warning.
+A later release drops `codereef`; `CHANGELOG.md` will say which.
 
 ### Why `id-token: write`
 
@@ -736,7 +752,7 @@ trigger.
 | `keep-report` | `'false'` | **Security mode only, opt-in.** Copies `security.json`, `security.md` and the SARIF files to the directory in `security-report-path`, for your own `actions/upload-artifact` step. They hold the exploit programs. See *Keeping the report*. |
 | `max-files` | `'4000'` | In `discover` and `sweep` mode, the most source files to read. Ignored by the other modes. |
 | `max-candidates` | `'3'` | **Sweep mode only.** The most discovered candidates one sweep reproduces and proposes -- a hard cap on the pull requests a single run can open. Never unbounded. |
-| `label` | `credda,codereef` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The default carries both names through the CodeReef -> Credda rename; `credda` is the one Credda names when it invites a maintainer to apply a label. In triage mode, the labels Credda stays quiet for. |
+| `label` | `credda` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The first entry is the one Credda names when it invites a maintainer to apply a label. In triage mode, the labels Credda stays quiet for. The old CodeReef label, `codereef`, is still accepted wherever `credda` is, with a deprecation warning; see [If your issues use the `codereef` label](#if-your-issues-use-the-codereef-label). |
 | `sandbox` | `docker` | Execution plane for repository code. `docker` is the only isolated plane, and needs a Linux runner. |
 | `anthropic-api-key` | `''` | Optional. Without it the deterministic heuristic provider runs. Pass a secret. |
 | `model-base-url` | `''` | Optional. Base URL of your own OpenAI-compatible endpoint, such as a vLLM server. See *Using your own model*. |
@@ -1269,6 +1285,9 @@ action.yml                 the action metadata (root, so it can be listed)
 run.mjs                    the runner: event in, report out. Dispatches the five
                            modes; imports sweep.mjs for the sweep branch and
                            security-fix.mjs for security mode's fix input
+labels.mjs                 which issue labels the action acts on: the `credda`
+                           default, `*`, and the deprecated `codereef` alias.
+                           Imported by run.mjs; never a step of its own
 security-fix.mjs           security mode with fix on: writes the engine's fix
                            verdicts to the job summary and proposes each
                            FIX_PROVEN patch through deliver-core.mjs, then records
@@ -1325,6 +1344,7 @@ package.json               not installed from, and there is no lockfile because
                            there are no dependencies. It carries the one version
                            string that names both this action and its engine.
 README.md                  this file
+CHANGELOG.md               behaviour changes a workflow author needs to know about
 SYNC.md                    how a release is cut and verified
 LICENSE                    Apache-2.0
 .gitignore                 one line: `node_modules/`, which nothing here creates
@@ -1345,6 +1365,8 @@ test/integrations.test.mjs  node:test over integrations.mjs and integrate.mjs, a
 test/fake-fetch.mjs        loaded only by that test with `--import`: sends each
                            request integrate.mjs makes to the local server. No
                            step loads it, so a real run cannot be redirected
+.github/labels.test.mjs    node:test over labels.mjs and the label default in
+                           action.yml and run.mjs. No dependency; `node --test` runs it
 .github/notify.test.mjs    node:test over notification.mjs: the body, the Slack
                            shape, silence with nothing to say, and a failed POST
                            that fails nothing. No dependency; `node --test` runs it
