@@ -5,6 +5,26 @@ recorded in `engine.lock.json` and the release notes of each tag.
 
 ## Unreleased
 
+### Added: `pr-comment`, one proven comment on a pull request (off by default)
+
+- **Before:** security mode posted nothing. Findings went to the job summary
+  and to code scanning.
+- **Now:** with `pr-comment: 'true'` on a `pull_request` event, security mode
+  keeps one comment on the pull request, found by the hidden line
+  `<!-- credda:security -->` and edited in place on each run. It lists only
+  proven findings, each with a fingerprint from its class, package, file and
+  function (not its line), the probe's sentence and a link to the run. A run
+  that proves nothing posts nothing, unless an earlier comment exists: then it
+  is edited to say the earlier findings no longer prove. Nothing is attempted
+  on a pull request from a fork, and the log says why. A refused post is a
+  warning and never changes the job result.
+- **What to do:** nothing, unless you want it. To turn it on, set
+  `pr-comment: 'true'` and add `pull-requests: write` to your workflow's
+  `permissions:` block. See "One comment on the pull request" in README.md.
+
+This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
+carries it.
+
 ### Changed: security runs report a metering receipt
 
 - **Before:** `mode: security` reported no receipt, so its runs were not counted
