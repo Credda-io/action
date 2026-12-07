@@ -13,6 +13,9 @@ their numbers are recorded in `SYNC.md` and the release notes of each tag.
   nine fields investigate and triage send, with the outcome `SECURITY_PROVEN` or
   `SECURITY_NOTHING_PROVEN`. It fails open exactly as the other modes do: a
   metering failure or a 402 from the meter never changes the job.
+- **If the receipt fails:** the run is not counted toward seats or the run
+  allowance. The job log prints one line saying no receipt was reported, with
+  the reason, and the run still finishes with its normal result.
 - **What to do:** nothing. `metering-url: ''` still turns the request off.
 
 This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
