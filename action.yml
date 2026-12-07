@@ -301,12 +301,12 @@ inputs:
       an issue opened already carrying one is about to get a full investigation,
       so no triage note is posted on it.
 
-      A comma-separated list. The default carries BOTH names through the
-      CodeReef -> Credda rename, so a repository already using the old default
-      keeps working; the first entry is the one Credda names when it invites a
-      maintainer to apply a label. `codereef` will be dropped from this default
-      when the deprecation window closes.
-    default: credda,codereef
+      A comma-separated list; the first entry is the one Credda names when it
+      invites a maintainer to apply a label. The default is `credda`. The old
+      CodeReef label, `codereef`, is still accepted wherever `credda` is, with a
+      deprecation warning in the run log; a later release drops it (see
+      CHANGELOG.md).
+    default: credda
   license:
     # WHAT A LICENCE NOW BUYS, AND WHAT CHANGED. It buys two things, and one of
     # them is new:

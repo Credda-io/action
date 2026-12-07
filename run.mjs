@@ -98,6 +98,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { decideDelivery } from './delivery.mjs';
+import { DEFAULT_LABELS, deprecationWarning, matchLabel, parseLabels } from './labels.mjs';
 import {
   alsoThroughText,
   codeSpan,
@@ -145,30 +146,21 @@ const startedAt = Date.now();
 const actionRoot = resolve(env('CREDDA_ACTION_ROOT'));
 const workspace = resolve(env('GITHUB_WORKSPACE'));
 /**
- * The label(s) that trigger a run. A COMMA-SEPARATED LIST, and the default
- * carries two names rather than one.
+ * The label(s) that trigger a run. A COMMA-SEPARATED LIST. The default is
+ * `credda`.
  *
- * WHY. This action shipped as CodeReef with a default label of `codereef`, and
- * a repository using the default has that label applied to its issues and
- * written into its workflow's `if:`. Renaming the default to `credda` alone
- * would leave those repositories silently inert: the workflow still runs, the
- * action still starts, and it skips every issue because the label no longer
- * matches. Nothing errors, so nobody finds out until they notice the bot went
- * quiet, which is the worst shape a breaking change can take.
+ * WHY THE OLD NAME STILL WORKS. This action shipped as CodeReef with a default
+ * label of `codereef`, and a repository using the default has that label on its
+ * issues. Dropping it outright would leave those repositories silently inert:
+ * the action starts and skips every issue because the label no longer matches,
+ * and nothing errors. So `matchLabel` in labels.mjs still accepts `codereef`
+ * wherever `credda` is accepted, and the run prints a deprecation warning
+ * naming the rename. A later release drops the alias (CHANGELOG.md).
  *
- * So both are accepted through the rename. The FIRST entry is the primary --
- * it is the one the decline reply invites a maintainer to add, so new readers
- * are told the new name while old repositories keep working. Drop `codereef`
- * from this default when the deprecation window closes, and say so in the
- * release notes when you do.
- *
- * '*' still means "any label" and is checked before the list, so a caller
- * passing it is not silently turned into a two-name list.
+ * The FIRST entry is the primary: it is the one the decline reply invites a
+ * maintainer to add. '*' still means "any label" and is checked before the list.
  */
-const expectedLabels = env('CREDDA_LABEL', 'credda,codereef')
-  .split(',')
-  .map((name) => name.trim())
-  .filter(Boolean);
+const expectedLabels = parseLabels(env('CREDDA_LABEL', DEFAULT_LABELS));
 const anyLabel = expectedLabels.includes('*');
 /** The name a message should NAME, when it names one. */
 const primaryLabel = expectedLabels[0] ?? 'credda';
@@ -547,12 +539,15 @@ async function investigate() {
   // an action that trusts its caller's gating runs on every labeled event the
   // day someone copies the workflow without the `if:`.
   const labelName = event.label?.name;
-  if (issue === undefined || (!anyLabel && !expectedLabels.includes(labelName))) {
+  const labelMatch = matchLabel(expectedLabels, labelName);
+  if (issue === undefined || !labelMatch.match) {
     skip(
       `event is ${issue === undefined ? 'not an issue event' : `labeled '${labelName ?? ''}'`}, ` +
         `and this action runs on ${expectedLabels.length > 1 ? `these labels: ${expectedLabels.map((n) => `'${n}'`).join(', ')}` : `the '${primaryLabel}' label`}.`,
     );
   }
+
+  if (labelMatch.deprecated) console.log(deprecationWarning(labelName));
 
   const issueFile = writeIssueFile();
   const resultFile = join(work, 'result.json');
@@ -760,7 +755,7 @@ async function triage() {
   }
 
   const labels = labelsOnIssue();
-  const alreadyLabelled = anyLabel ? labels.length > 0 : labels.some((name) => expectedLabels.includes(name));
+  const alreadyLabelled = labels.some((name) => matchLabel(expectedLabels, name).match);
   if (alreadyLabelled) {
     skip(
       `this issue was opened already carrying ${anyLabel ? 'a label' : `one of the labels this action runs on (${expectedLabels.map((n) => `'${n}'`).join(', ')})`}, ` +
