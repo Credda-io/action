@@ -5,6 +5,22 @@ their numbers are recorded in `SYNC.md` and the release notes of each tag.
 
 ## Unreleased
 
+### Changed: security runs report a metering receipt
+
+- **Before:** `mode: security` reported no receipt, so its runs were not counted
+  toward seats or the monthly run allowance.
+- **Now:** a security run that produced a result reports one receipt, the same
+  nine fields investigate and triage send, with the outcome `SECURITY_PROVEN` or
+  `SECURITY_NOTHING_PROVEN`. It fails open exactly as the other modes do: a
+  metering failure or a 402 from the meter never changes the job.
+- **If the receipt fails:** the run is not counted toward seats or the run
+  allowance. The job log prints one line saying no receipt was reported, with
+  the reason, and the run still finishes with its normal result.
+- **What to do:** nothing. `metering-url: ''` still turns the request off.
+
+This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
+carries it.
+
 ### Changed: the `label` default is `credda`
 
 - **Before:** `label` defaulted to `credda,codereef`, carrying both names through
