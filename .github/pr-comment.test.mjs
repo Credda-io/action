@@ -148,7 +148,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     assert.match(body, new RegExp(`Fingerprint \`${securityFingerprint(regex(10), {})}\``));
     assert.match(body, /calling unflatten leaves a property on Object\\\.prototype\\\./, 'the sentence, escaped, without "Error: "');
     assert.ok(body.includes(`job summary of [this run](${RUN})`));
-    assert.match(body, /Head commit `aaaaaaa`/);
+    assert.match(body, /The pull request's head was `aaaaaaa` when this run started\./);
     assert.deepEqual(readHidden(body).proven, [securityFingerprint(regex(10), {}), securityFingerprint(fuzzed, {})]);
     assert.ok(gh.requests.every((q) => q.auth === 'Bearer ghs_secret_token' && q.redirect === 'error'));
     assert.ok(!r.line.includes('ghs_secret_token'));
@@ -174,6 +174,32 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     const body = gh.comments[0].body;
     assert.match(body, /1 proven finding\n/);
     assert.ok(body.includes(`No longer proven on this run: \`${securityFingerprint(regex(10), {})}\`.`));
+  });
+
+  it('a finding that stopped proving on a partly exercised run says it may not have been tested', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, report([regex(10), fuzzed]));
+    await sync(gh, { ...report([fuzzed]), untested: ['src/parse.js'] });
+    assert.match(gh.comments[0].body, /No longer proven on this run: .*\n\n\*\*Part of what was in scope was not exercised on this run,\*\* so a finding no longer proven may not have been tested\./);
+    // A fully exercised run does not add it.
+    const full = commentBody({ result: report([fuzzed]), earlier: gh.comments[0].body.replace(/^<!-- credda:proven .*$/m, `<!-- credda:proven ${securityFingerprint(regex(10), {})} -->`), runUrl: RUN, headSha: SHA });
+    assert.doesNotMatch(full, /Part of what was in scope/);
+  });
+
+  it('past the listed limit, the rest are counted as findings, not as fingerprints on the summary', () => {
+    const many = Array.from({ length: 22 }, (_, i) => ({ ...regex(1), site: { kind: 'source', file: `src/f${i}.js`, line: 1 } }));
+    const body = commentBody({ result: report([...many, { ...many[21], site: { ...many[21].site, line: 9 } }]), earlier: null, runUrl: RUN, headSha: SHA });
+    assert.match(body, /3 more proven findings are not listed here\. The job summary lists every proven finding\./);
+    const one = commentBody({ result: report(many.slice(0, 21)), earlier: null, runUrl: RUN, headSha: SHA });
+    assert.match(one, /1 more proven finding is not listed here\./);
+  });
+
+  it('a refused read names the permission and says nothing was posted', async () => {
+    const gh = fakeGitHub({ status: { GET: 404 } });
+    const r = await sync(gh, report([regex(1)]));
+    assert.equal(r.action, 'failed');
+    assert.match(r.line, /^The pull request's comments could not be read, so no comment was posted: GitHub answered 404\. The workflow needs `pull-requests: write`/);
+    assert.equal(gh.comments.length, 0);
   });
 
   it('no post when clean and there is no earlier comment', async () => {

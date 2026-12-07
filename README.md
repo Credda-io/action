@@ -321,7 +321,9 @@ run, so a pull request never collects a stack of them.
 - A run that proves nothing posts nothing, unless an earlier comment exists.
   Then that comment is edited to say the earlier findings no longer prove, and
   names their fingerprints. If the run could not exercise the code, the
-  comment says that too, so "no longer prove" is not read as "fixed".
+  comment says that too, so "no longer prove" is not read as "fixed". A run
+  that still proves other findings names the ones that stopped proving, and
+  says so if part of what was in scope was not exercised.
 - On a pull request from a fork, GitHub gives the job a read-only token, so
   nothing is attempted. The log says why, and the findings stay on the job
   summary.
@@ -351,6 +353,10 @@ jobs:
 The comment is posted with the `github-token` input, which defaults to the
 job's own `GITHUB_TOKEN`. Comments that carry the hidden line but were written
 by a person are left alone.
+
+This fingerprint (`csec-` and 16 hex characters) is not the one Linear and
+Jira issues carry. That one is built from the engine's finding id, which has
+the line in it. See *De-duplication* under *Slack, Linear and Jira*.
 
 #### Extra probe classes: `extra-probes`
 
@@ -804,7 +810,7 @@ trigger.
 | `model-base-url` | `''` | Optional. Base URL of your own OpenAI-compatible endpoint, such as a vLLM server. See *Using your own model*. |
 | `model-api-key` | `''` | Optional. Key for that endpoint. Required when either other `model-` input is set. Pass a secret. |
 | `model-name` | `''` | Optional. Model id the endpoint serves. Empty uses `qwen/qwen2.5-coder-32b-instruct`. |
-| `github-token` | `${{ github.token }}` | Posts the report comment, and -- only when `open-pull-request` is on -- makes the `gh` calls that open the proposal. The branch itself is pushed with the credential `actions/checkout` persisted, not with this value, so passing your own token here changes who opens the pull request and not who pushes the branch. |
+| `github-token` | `${{ github.token }}` | Posts the report comment, posts or edits security mode's `pr-comment` when that is on, and -- only when `open-pull-request` is on -- makes the `gh` calls that open the proposal. The branch itself is pushed with the credential `actions/checkout` persisted, not with this value, so passing your own token here changes who opens the pull request and not who pushes the branch. |
 | `comment` | `'true'` | `true` comments when something was established, `always` comments regardless, `false` never. |
 | `open-pull-request` | `'false'` | **Opt-in, off by default.** `true` commits a *verified* fix to a branch and opens a pull request. Requires you to grant `contents: write` and `pull-requests: write` on your own `GITHUB_TOKEN`. A run that did not produce a verified fix opens nothing. See *Opening a pull request*. |
 | `notify-url` | `''` | **Opt-in, off by default.** A URL to POST the run's facts to when it established something or stated a finding. A `hooks.slack.com` URL gets one sentence in Slack's `{text}` shape. Sent from your runner to your URL; nothing reaches Credda, and the report itself is never sent. A failure cannot fail your job. See *Notifying a channel*. |

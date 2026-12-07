@@ -129,7 +129,7 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
   if (entries.length === 0 && earlier === null) return null;
   const before = earlier === null ? { proven: [], gone: [] } : readHidden(earlier);
   const gone = [...new Set([...before.proven, ...before.gone])].filter((f) => !now.includes(f));
-  const commit = headSha ? ` Head commit \`${headSha.slice(0, 7)}\`.` : '';
+  const commit = headSha ? ` The pull request's head was \`${headSha.slice(0, 7)}\` when this run started.` : '';
   const where = `The full report is on the job summary of [this run](${runUrl}).`;
   const lines = [MARKER, hiddenLine('proven', now), hiddenLine('gone', gone), ''];
   if (entries.length > 0) {
@@ -137,8 +137,16 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
     lines.push(`### Credda security: ${plural(n, 'proven finding')}`, '');
     lines.push('Each finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.', '');
     for (const e of entries.slice(0, MAX_LISTED)) lines.push(...entryLines(e, result), '');
-    if (entries.length > MAX_LISTED) lines.push(`${plural(entries.length - MAX_LISTED, 'more fingerprint')} are on the job summary.`, '');
-    if (gone.length > 0) lines.push(`No longer proven on this run: ${fpList(gone)}.`, '');
+    if (entries.length > MAX_LISTED) {
+      // The job summary lists findings, not these fingerprints, so the rest are counted as findings.
+      const rest = entries.slice(MAX_LISTED).reduce((n, e) => n + e.count, 0);
+      lines.push(`${plural(rest, 'more proven finding')} ${rest === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
+    }
+    if (gone.length > 0) {
+      lines.push(`No longer proven on this run: ${fpList(gone)}.`, '');
+      // A finding in code this run did not exercise was not tested, so its absence is not a fix.
+      if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run,** so a finding no longer proven may not have been tested. The job summary says what was not exercised.', '');
+    }
   } else {
     lines.push('### Credda security: the earlier findings no longer prove', '');
     lines.push(
@@ -187,11 +195,13 @@ async function call(fetch, url, { method = 'GET', token, body, timeoutMs }) {
 }
 
 function refused(what, r) {
-  if (r.status === 0) return `The pull request comment was not ${what}: the request to GitHub failed (${oneLine(r.said).slice(0, 80)}). This run is unaffected.`;
+  // 'read' is the list of comments, not Credda's comment, which may not exist yet.
+  const lead = what === 'read' ? "The pull request's comments could not be read, so no comment was posted" : `The pull request comment was not ${what}`;
+  if (r.status === 0) return `${lead}: the request to GitHub failed (${oneLine(r.said).slice(0, 80)}). This run is unaffected.`;
   const why = r.status === 403 || r.status === 404
     ? ' The workflow needs `pull-requests: write` in its permissions block.'
     : '';
-  return `The pull request comment was not ${what}: GitHub answered ${r.status}.${why} This run is unaffected.`;
+  return `${lead}: GitHub answered ${r.status}.${why} This run is unaffected.`;
 }
 
 /**

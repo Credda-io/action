@@ -529,8 +529,9 @@ inputs:
     # On a default install none of that is reachable: `open-pull-request` is
     # off, nothing pushes, and this token posts one comment.
     description: >-
-      Token for the report comment, and -- only when open-pull-request is on --
-      for the gh calls that open the proposal. The branch itself is pushed with
+      Token for the report comment, for security mode's pr-comment when it is
+      on, and -- only when open-pull-request is on -- for the gh calls that open
+      the proposal. The branch itself is pushed with
       the credential actions/checkout persisted, not with this value.
     default: ${{ github.token }}
   comment:
