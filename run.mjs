@@ -1194,7 +1194,7 @@ const SUMMARY_EXPLOIT_BUDGET = 512 * 1024;
 
 /** The job summary: each proven finding with the exploit that proved it, then what the run reached. */
 function securitySummary(findings, attempted, fuzzed, result) {
-  const lines = ['## Achilles security', ''];
+  const lines = ['## Credda security', ''];
   // A run that proved nothing and reached little says so first, so "No exploit
   // succeeded" below cannot be read as a pass. The rule is limitedReach in findings.mjs.
   const warning = reachWarning(result);
