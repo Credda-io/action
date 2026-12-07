@@ -1210,8 +1210,11 @@ jobs:
 a proven result. ci-verdict itself says it has never been measured against
 labelled real runs. Jobs still running when the step reads the list, its own
 job included, are not labelled, which is why the job above `needs:` the others.
-It never comments, never changes the job result, and a refused request is one
-line in the summary. The decisions are ci-verdict's own code, vendored
+It reads at most 1,000 jobs, and says so on the summary when it reached that
+cap. It never comments, never changes the job result, and a refused request is
+one line in the summary. Without a `permissions:` block, whether the token can
+read the jobs depends on your repository's or organization's default token
+permissions, so set `actions: read` as above. The decisions are ci-verdict's own code, vendored
 unchanged under `vendor/ci-verdict/`; `SYNC.md` names the commit.
 
 ## How it fails

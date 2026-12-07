@@ -67,6 +67,16 @@ describe('labelJob', () => {
     const row = labelJob(job('deploy', 'timed_out'));
     assert.equal(row.label, LABEL_CI);
     assert.equal(row.reason, 'JOB_TIMED_OUT');
+    assert.match(row.why, /a test that hangs also times out/);
+  });
+
+  it('a job read on its own is never called "the job that ended the run"', () => {
+    for (const conclusion of ['cancelled', 'timed_out', 'action_required']) {
+      const row = labelJob(job('x', conclusion));
+      assert.equal(row.label, LABEL_CI);
+      assert.match(row.why, /^GitHub concluded this job as /);
+      assert.doesNotMatch(row.why, /ended the run/);
+    }
   });
 
   it('a failed setup step is CI, and says the heuristic decided', () => {
@@ -131,6 +141,25 @@ describe('readJobs', () => {
     assert.equal(r.jobs.length, 150);
     assert.deepEqual(gh.requests.map((q) => q.page), ['1', '2']);
     assert.ok(gh.requests.every((q) => q.auth === 'Bearer t0k' && q.redirect === 'error'));
+  });
+
+  it('says the list was cut off when every page it may read was full', async () => {
+    const many = Array.from({ length: 1000 }, (_, i) => job(`shard ${i}`, 'cancelled'));
+    const gh = fakeGitHub({ jobs: many });
+    const r = await readJobs({ fetch: gh.fetch, token: 't', repository: 'acme/widgets', runId: '7' });
+    assert.equal(r.jobs.length, 1000);
+    assert.equal(r.truncated, true);
+    assert.equal(gh.requests.length, 10);
+    assert.match(summaryFor(r), /stops after 1000 jobs/);
+    const few = await readJobs({ fetch: fakeGitHub().fetch, token: 't', repository: 'acme/widgets', runId: '7' });
+    assert.equal(few.truncated, false);
+    assert.doesNotMatch(summaryFor(few), /stops after/);
+  });
+
+  it('a 200 whose body is not JSON is no verdict, not a crash', async () => {
+    const r = await readJobs({ fetch: async () => new Response('<html>', { status: 200 }), token: 't', repository: 'acme/widgets', runId: '7' });
+    assert.equal(r.jobs, null);
+    assert.match(r.problem, /answered 200 but the body could not be read/);
   });
 
   it('a refused request is no verdict, naming the permission', async () => {

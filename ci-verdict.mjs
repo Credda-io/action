@@ -51,6 +51,19 @@ export const CAVEAT =
   'against labelled real runs.';
 
 /**
+ * ci-verdict's own sentences for these reasons describe "the job that ended the
+ * run", because it classifies a whole run. Here each job is read on its own,
+ * where that is not true, so these say the same thing about one job.
+ */
+const JOB_WHY = {
+  JOB_CANCELLED:
+    'GitHub concluded this job as cancelled, not failed: something stopped it before it finished, such as a failing sibling job in a matrix, a newer run or a person',
+  JOB_TIMED_OUT:
+    'GitHub concluded this job as timed out, not failed: it ran past its time limit. ci-verdict counts that against the runner budget, though a test that hangs also times out',
+  JOB_NEEDS_ACTION: 'GitHub concluded this job as waiting on an approval or an integration, not failed',
+};
+
+/**
  * One label for one job object from GitHub's jobs listing, or null when the job
  * is still running or passed. Never throws: a malformed job reads as no facts.
  */
@@ -62,7 +75,8 @@ export function labelJob(raw) {
   const name = job.name ?? '(unnamed job)';
   const outcome = classifyJobOutcome([job]);
   if (!outcome.attributable) {
-    return { name, label: LABEL_CI, why: outcome.explanation, layer: outcome.layer, evidence: job.conclusion, reason: outcome.reason };
+    const why = JOB_WHY[outcome.reason] ?? outcome.explanation;
+    return { name, label: LABEL_CI, why, layer: outcome.layer, evidence: job.conclusion, reason: outcome.reason };
   }
 
   const step = findFailedStep(job);
@@ -94,7 +108,7 @@ function decidedBy(row) {
  * The job summary section. `jobs` is the raw list GitHub returned, or null when
  * it could not be read; `problem` is then the one line saying why.
  */
-export function summaryFor({ jobs, problem = '' }) {
+export function summaryFor({ jobs, problem = '', truncated = false }) {
   const lines = ['### CI failure attribution (ci-verdict)', ''];
   if (!Array.isArray(jobs)) {
     lines.push(`**${LABEL_NO_VERDICT}.** ${problem}`, '', CAVEAT, '');
@@ -114,6 +128,9 @@ export function summaryFor({ jobs, problem = '' }) {
     lines.push('');
     if (rows.length > MAX_LISTED) lines.push(`${rows.length - MAX_LISTED} more job(s) are not listed.`, '');
   }
+  if (truncated) {
+    lines.push(`This step stops after ${MAX_PAGES * 100} jobs, and GitHub listed that many for this run. Any later jobs were not read and are not labelled.`, '');
+  }
   if (running > 0) {
     lines.push(`${running} job(s) had not finished when this step read the jobs, this one included, and are not labelled.`, '');
   }
@@ -128,8 +145,8 @@ function refused(status, said) {
 }
 
 /**
- * Reads every job of the latest attempt of a run. Returns `{ jobs }` or
- * `{ jobs: null, problem }`. Never throws.
+ * Reads every job of the latest attempt of a run, up to MAX_PAGES pages.
+ * Returns `{ jobs, truncated }` or `{ jobs: null, problem }`. Never throws.
  */
 export async function readJobs({ fetch, apiUrl, token, repository, runId, timeoutMs = TIMEOUT_MS }) {
   if (!token) return { jobs: null, problem: 'The jobs of this run could not be read: no GitHub token reached this step.' };
@@ -162,21 +179,23 @@ export async function readJobs({ fetch, apiUrl, token, repository, runId, timeou
         const code = error?.cause?.code ?? error?.code;
         return { jobs: null, problem: refused(0, `${error?.name ?? 'Error'}${code ? ` ${code}` : ''}`) };
       }
+      if (status === 200) return { jobs: null, problem: 'The jobs of this run could not be read: GitHub answered 200 but the body could not be read as JSON.' };
     }
     if (status !== 200) return { jobs: null, problem: refused(status) };
     const jobs = Array.isArray(body?.jobs) ? body.jobs : null;
     if (jobs === null) return { jobs: null, problem: 'The jobs of this run could not be read: GitHub answered 200 without a jobs list.' };
     all.push(...jobs);
-    if (jobs.length < 100) break;
+    if (jobs.length < 100) return { jobs: all, truncated: false };
   }
-  return { jobs: all };
+  // Every page was full, so there may be more jobs than were read.
+  return { jobs: all, truncated: true };
 }
 
 /** The whole step, given its environment and a fetch. Returns the summary text it wrote. */
 export async function runCiVerdict({ fetch, on, token, apiUrl, repository, runId, write }) {
   if (on !== 'true') return null;
-  const { jobs, problem } = await readJobs({ fetch, apiUrl, token, repository, runId });
-  const text = summaryFor({ jobs, problem });
+  const { jobs, problem, truncated } = await readJobs({ fetch, apiUrl, token, repository, runId });
+  const text = summaryFor({ jobs, problem, truncated });
   write(text);
   return text;
 }

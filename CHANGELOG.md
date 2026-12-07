@@ -17,7 +17,9 @@ recorded in `engine.lock.json` and the release notes of each tag.
   summary says so.
 - **What to do:** nothing, unless you want it. To turn it on, set
   `ci-verdict: 'true'`, add `actions: read` to your workflow's `permissions:`
-  block if it has one, and put the job after the jobs you want labelled. See
+  block, and put the job after the jobs you want labelled. Without a
+  `permissions:` block, whether the token can read the jobs depends on your
+  repository's or organization's default token permissions. See
   "Labelling failed jobs" in README.md.
 
 This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
