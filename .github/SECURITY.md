@@ -15,7 +15,7 @@ What helps, in rough order:
 - the smallest input that demonstrates it
 - the tag or commit SHA you had pinned
 
-If you would rather not use GitHub, [credda.io](https://credda.io) has the
+If you would rather not use GitHub, [achilleshq.ai](https://achilleshq.ai) has the
 contact details.
 
 ## What this action is, and therefore what its attack surface is

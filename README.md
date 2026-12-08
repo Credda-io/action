@@ -19,7 +19,7 @@ The engine is private and is not in this repository. This repository is the
 *launcher*: a GitHub Action that mints a GitHub OIDC token, fetches the engine
 from the Achilles service, checks it against the digests committed in
 `engine.lock.json`, and only then runs it. See *How the engine gets here, and
-why you can trust it* below. The [API reference](https://credda.io/reference)
+why you can trust it* below. The [API reference](https://achilleshq.ai/docs)
 for the routes this action calls is on credda.io.
 
 Names from before Achilles keep them for compatibility: the `achilleshq`
