@@ -22,8 +22,8 @@ from the Achilles service, checks it against the digests committed in
 why you can trust it* below. The [API reference](https://credda.io/reference)
 for the routes this action calls is on credda.io.
 
-Names from before Achilles keep them for compatibility: the `Credda-io`
-organisation and the `uses: Credda-io/action@v1` reference, the `credda` CLI
+Names from before Achilles keep them for compatibility: the `achilleshq`
+organisation and the `uses: achilleshq/action@v1` reference, the `credda` CLI
 and issue label, the `CREDDA_*` environment variables, the
 `credda/security-fix-<class>` and `credda/fix-issue-<n>` branch names, and the
 `<!-- credda:security -->` comment marker. The action's step names, job
@@ -152,7 +152,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           mode: discover
 ```
@@ -213,7 +213,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           mode: security
 ```
@@ -278,7 +278,7 @@ A field the engine did not write is `null`. The job does not fail on either
 boolean. To fail it yourself when anything was not exercised:
 
 ```yaml
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         id: credda
         with:
           mode: security
@@ -329,7 +329,7 @@ says so. This path has been run with a stand-in model only.
 to your workflow:
 
 ```yaml
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         id: credda
         with:
           mode: security
@@ -382,7 +382,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           mode: security
           pr-comment: 'true'
@@ -408,7 +408,7 @@ The engine keeps three newer probe classes behind flags, each off by default.
 | `xss` | reflected cross-site scripting (CWE-79) | JavaScript | v0.1.19 or later |
 
 ```yaml
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           mode: security
           extra-probes: injection, ssrf
@@ -461,7 +461,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         id: credda
         with:
           mode: security
@@ -523,7 +523,7 @@ jobs:
     runs-on: ubuntu-latest    # a Linux runner with Docker; sweep reproduces in a sandbox
     steps:
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           mode: sweep
           open-pull-request: true
@@ -587,7 +587,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           # Named explicitly. It is also the default, and the action re-checks
           # the applied label against this input.
@@ -612,7 +612,7 @@ On a **private** repository, add one more line, and without it the job fails at
 the fetch step with a `402`:
 
 ```yaml
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           license: ${{ secrets.CREDDA_LICENSE }}
 ```
@@ -633,7 +633,7 @@ check that for yourself without trusting this paragraph:
 
 ```
 gh api repos/codereefai/action --jq .full_name
-# Credda-io/action
+# achilleshq/action
 ```
 
 **A transfer is what buys that, and nothing else does.** Had the new name been
@@ -641,7 +641,7 @@ stood up as a *fresh* repository next to the old one, there would be no
 redirect: `codereefai/action@v1` would have kept resolving to whatever the old
 repository still contained, or stopped resolving at all, and every workflow
 carrying the old reference would have broken on a day its owner did not choose.
-For the same reason, publishing `Credda-io/action@v1` as the install reference
+For the same reason, publishing `achilleshq/action@v1` as the install reference
 *before* the transfer would have been a dead reference in a README.
 
 The order was: transfer first, then change the docs. `Credda-io/action@v1` is
@@ -739,7 +739,7 @@ Mirror the artifact once, and no request is made to Achilles at all -- not for
 the engine, not for a token -- and `id-token: write` is not needed:
 
 ```yaml
-- uses: Credda-io/action@v1
+- uses: achilleshq/action@v1
   with:
     engine-archive: /opt/credda/engine-vX.Y.Z.tar.gz
 ```
@@ -806,7 +806,7 @@ jobs:
       # Optional. Without it triage still runs; with it, a refusal can say
       # "this repository holds no `repro.js`" instead of staying quiet.
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           mode: triage
 ```
@@ -843,7 +843,7 @@ trigger.
 | `fix` | `'false'` | **Security mode only, opt-in.** Asks your own model for a patch per proven finding class and keeps only a patch the check-fix gates prove. Needs a model key. With `open-pull-request` on, opens a pull request for each fix the gates proved. See *Proposing fixes*. |
 | `keep-report` | `'false'` | **Security mode only, opt-in.** Copies `security.json`, `security.md` and the SARIF files to the directory in `security-report-path`, for your own `actions/upload-artifact` step. They hold the exploit programs. See *Keeping the report*. |
 | `pr-comment` | `'false'` | **Security mode only, opt-in.** On a `pull_request` event, keeps one comment on the pull request listing only proven findings, edited in place on each run. Posts nothing when nothing is proven and there is no earlier comment. Needs `pull-requests: write`. Never posts on a pull request from a fork. See *One comment on the pull request*. |
-| `ci-verdict` | `'false'` | **Any mode, opt-in.** Labels each failed job of this workflow run as `CI, not the code` or `no verdict`, using [ci-verdict](https://github.com/Credda-io/ci-verdict) on GitHub's job data, and writes the table to the job summary. Each row cites the evidence it rests on. Nothing is rerun, so no label is proven. **ci-verdict's precision has not been measured on labelled real runs.** Needs `actions: read`. Never comments and never fails the job. See *Labelling failed jobs*. |
+| `ci-verdict` | `'false'` | **Any mode, opt-in.** Labels each failed job of this workflow run as `CI, not the code` or `no verdict`, using [ci-verdict](https://github.com/achilleshq/ci-verdict) on GitHub's job data, and writes the table to the job summary. Each row cites the evidence it rests on. Nothing is rerun, so no label is proven. **ci-verdict's precision has not been measured on labelled real runs.** Needs `actions: read`. Never comments and never fails the job. See *Labelling failed jobs*. |
 | `max-files` | `'4000'` | In `discover` and `sweep` mode, the most source files to read. Ignored by the other modes. |
 | `max-candidates` | `'3'` | **Sweep mode only.** The most discovered candidates one sweep reproduces and proposes -- a hard cap on the pull requests a single run can open. Never unbounded. |
 | `label` | `credda` | Comma-separated list of labels that trigger an investigation (`*` accepts any). The first entry is the one Achilles names when it invites a maintainer to apply a label. In triage mode, the labels Achilles stays quiet for. The old CodeReef label, `codereef`, is still accepted wherever `credda` is, with a deprecation warning; see [If your issues use the `codereef` label](#if-your-issues-use-the-codereef-label). |
@@ -973,7 +973,7 @@ Achilles can reason with any OpenAI-compatible endpoint instead of Anthropic,
 such as a vLLM server or NVIDIA NIM. You pay for the GPU and Achilles pays nothing.
 
 ```yaml
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           model-base-url: http://gpu-host:8000/v1
           model-api-key: ${{ secrets.CREDDA_MODEL_API_KEY }}
@@ -1017,7 +1017,7 @@ permissions:
   pull-requests: write   # open the proposal
 
 # ...
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           open-pull-request: 'true'
 ```
@@ -1114,7 +1114,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           mode: security
           # Slack: one message when something was proven.
@@ -1188,7 +1188,7 @@ public documentation. No real Slack, Linear or Jira account was used.
 from your runner, to your URL, and nowhere else. Set one input:
 
 ```yaml
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           notify-url: ${{ secrets.CREDDA_NOTIFY_URL }}
 ```
@@ -1224,7 +1224,7 @@ and the job stays whatever colour the steps before it made it.
 the jobs of the same workflow run from GitHub's API and writes one table to the
 job summary. Each job that finished without passing gets one label:
 
-- `CI, not the code`: a [ci-verdict](https://github.com/Credda-io/ci-verdict)
+- `CI, not the code`: a [ci-verdict](https://github.com/achilleshq/ci-verdict)
   rule matched. Either GitHub's own job conclusion decided (`cancelled`,
   `timed_out`, `action_required`), or the failing step's name matched one of
   ci-verdict's setup patterns, such as a checkout, an install or a cache. The
@@ -1262,7 +1262,7 @@ jobs:
     needs: [test]        # the jobs you want labelled
     if: always()         # run even when they failed
     steps:
-      - uses: Credda-io/action@v1
+      - uses: achilleshq/action@v1
         with:
           ci-verdict: 'true'
 ```
@@ -1500,7 +1500,7 @@ ci-verdict.mjs             labels each failed job of this run from GitHub's job
                            Reached only when ci-verdict is on; it never comments
                            and never fails the job
 vendor/ci-verdict/         attribution.js and payload.js, compiled unchanged from
-                           Credda-io/ci-verdict. Imported by ci-verdict.mjs;
+                           achilleshq/ci-verdict. Imported by ci-verdict.mjs;
                            SYNC.md names the commit and the digests
 notify.mjs                 POSTs the run's facts to the URL in notify-url, from the
                            customer's runner. Reached only when that input is set;
@@ -1606,7 +1606,7 @@ reports worth having: an install that failed, and a run whose report was
 wrong. Every pull request fills in `.github/pull_request_template.md`, and CI
 runs the checks listed in [Quick start for contributors](#quick-start-for-contributors).
 The organisation-wide guide is
-[CONTRIBUTING.md](https://github.com/Credda-io/.github/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](https://github.com/achilleshq/.github/blob/main/CONTRIBUTING.md).
 The release procedure lives in the private engine repository; `SYNC.md` says
 why.
 

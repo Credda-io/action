@@ -34,7 +34,7 @@ body:
       description: >
         `@v1` is a moving tag with no published Release behind it. If you pinned
         a SHA, give the SHA — it is the only version this report can be tied to.
-      placeholder: 'uses: Credda-io/action@v1'
+      placeholder: 'uses: achilleshq/action@v1'
     validations:
       required: true
   - type: textarea
