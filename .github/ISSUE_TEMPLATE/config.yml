@@ -1,12 +1,12 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a vulnerability privately
-    url: https://github.com/Credda-io/action/security/advisories/new
+    url: https://github.com/achilleshq/action/security/advisories/new
     about: >
       This action downloads and executes an engine on your runner. Do not open a
       public issue for something exploitable. See SECURITY.md.
   - name: What permissions this needs, and what pull requests add
-    url: https://github.com/Credda-io/action/blob/main/action.yml
+    url: https://github.com/achilleshq/action/blob/main/action.yml
     about: >
       investigate needs contents read, issues write and id-token write. Security
       mode needs contents read, id-token write and security-events write.
