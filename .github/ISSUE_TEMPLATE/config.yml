@@ -13,10 +13,11 @@ contact_links:
       `open-pull-request` is
       opt-in and off by default, and turning it on means granting contents write
       and pull-requests write on your own token, in your own workflow.
-  - name: What Credda is
+  - name: What Achilles is
     url: https://credda.io
     about: >
-      Cybersecurity and QA for the agentic era. In security mode, Credda runs in
-      your own CI, tries to exploit your code in a no-network sandbox and reports only what it proved.
-      Other modes discover, triage and reproduce issues. It proposes; it never
-      merges.
+      Code Security and Quality for the Agentic Era. Achilles is pre-release and
+      is being built with early teams. In security mode it runs in your own CI,
+      tries to exploit your code in a no-network sandbox and reports only what
+      it proved. Other modes discover, triage and reproduce issues. It proposes;
+      it never merges.

@@ -23,7 +23,7 @@ contact details.
 **This action downloads code and runs it on your runner.** That is the sentence
 everything else here is about, and it is worth stating before any reassurance.
 
-`launcher/fetch-engine.mjs` mints a GitHub OIDC token, presents it to Credda's
+`launcher/fetch-engine.mjs` mints a GitHub OIDC token, presents it to the Achilles
 service, downloads the engine, verifies it against the SHA-256 digest pinned in
 `engine.lock.json`, and unpacks it. Only then does `run.mjs` execute anything.
 
@@ -41,11 +41,11 @@ service, downloads the engine, verifies it against the SHA-256 digest pinned in
   `contents: read`, `issues: write` and `id-token: write`, and holds a token
   that cannot write to your repository. `open-pull-request` is opt-in and off by
   default; turning it on requires **you** to add `contents: write` and
-  `pull-requests: write` to your own workflow's permission block. Credda supplies
+  `pull-requests: write` to your own workflow's permission block. Achilles supplies
   no credential to any of it — the push and the pull request are made by your own
   job. Read the diff before granting `contents: write` to anything: a workflow
   that can write to contents can write to `main`.
-- **Credda never merges.** There is no merge call, no auto-merge, no approval and
+- **Achilles never merges.** There is no merge call, no auto-merge, no approval and
   no branch-protection bypass on this path, and a test fails if one appears. A
   pull request is a claim made to a human.
 - **The engine reads attacker-chosen text.** Issue bodies are written by whoever
