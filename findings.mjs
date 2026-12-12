@@ -270,6 +270,16 @@ export const FUZZ_CLAIM = 'the reproducer claimed the hit again in a fresh conta
 const FUZZ_KIND_WORDS = { pollution: 'prototype pollution', recursion: 'uncontrolled recursion', slow: 'slow input', oom: 'memory exhaustion' };
 
 /**
+ * Whether a dropped fuzz hit is a claim of its own. A pollution hit on the export a
+ * proven pollution finding already names is the same defect, found twice: it is
+ * proven, so listing it as unconfirmed too would contradict the finding above it.
+ */
+function fuzzClaimed(d, result) {
+  if (!String(d?.reason ?? '').startsWith(FUZZ_CLAIM)) return false;
+  return d.kind !== 'pollution' || !securityCounts(result).findings.some((f) => f?.class === 'PROTOTYPE_POLLUTION' && f.language !== 'python' && exportName(f) !== '' && exportName(f) === d.target);
+}
+
+/**
  * What the run claimed and did not prove, counted per class: `claimed` probes
  * and fuzz hits, and `refused` probes. `total` is the claimed ones only, and is
  * the `security-claims` output. Null when security.json has no probe list, so a
@@ -289,7 +299,7 @@ export function securityClaims(result) {
   }
   for (const [label, z] of fuzzRecords(result)) {
     for (const d of Array.isArray(z.dropped) ? z.dropped : []) {
-      if (!String(d?.reason ?? '').startsWith(FUZZ_CLAIM)) continue;
+      if (!fuzzClaimed(d, result)) continue;
       const kind = Object.hasOwn(FUZZ_KIND_WORDS, d.kind) ? FUZZ_KIND_WORDS[d.kind] : 'other';
       add(claimed, `fuzzer: ${kind}${label === 'Fuzzing' ? '' : ' (Python)'}`);
     }
@@ -435,7 +445,7 @@ function claimPlaces(result) {
   }
   for (const [, z] of fuzzRecords(result)) {
     for (const d of Array.isArray(z.dropped) ? z.dropped : []) {
-      if (!String(d?.reason ?? '').startsWith(FUZZ_CLAIM)) continue;
+      if (!fuzzClaimed(d, result)) continue;
       const kind = Object.hasOwn(FUZZ_KIND_WORDS, d.kind) ? FUZZ_KIND_WORDS[d.kind] : 'other';
       places.push(`- fuzzer: ${kind} in ${codeSpan(oneLine(d.target).slice(0, 120))}`);
     }

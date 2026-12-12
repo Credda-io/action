@@ -357,6 +357,16 @@ describe('claims (engine v0.1.31: CLAIMED and REFUSED)', () => {
   it('a report with no probe list has no count, never zero', () => {
     assert.equal(securityClaims({ findings: [] }), null);
   });
+  it('a pollution hit on an export already proven for pollution is not listed as a claim again; another export or kind is', () => {
+    const finding = { id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION', language: 'javascript', site, sentence: 'Calling `parse` once with an input leaves a property. First: parse fn({}, payload).', program: 'x' };
+    const r = { ...report(), probes: [], findings: [finding] };
+    r.fuzz.dropped = [claimedHit('pollution')];
+    assert.equal(securityClaims(r).total, 0);
+    assert.doesNotMatch(claimsSection(r).join('\n'), /not counted as findings/);
+    r.fuzz.dropped = [{ ...claimedHit('pollution'), target: 'merge' }, claimedHit('slow')];
+    assert.equal(securityClaims(r).total, 2);
+    assert.equal(securityClaims({ ...r, findings: [] }).total, 2);
+  });
   it('a class or a fuzz kind with markup in it is never printed', () => {
     const r = report();
     r.probes = [probe('<b>X</b>\n::error::', 'CLAIMED')];
