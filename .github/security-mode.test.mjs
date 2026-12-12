@@ -1091,7 +1091,7 @@ describe('compare-with-base: off, or on any other event, the run is what it was'
   it('a value that is not true or false is off, says so, and counts every proven finding', () => {
     const r = onPull(unlabelled([MIXED[0]]), { env: { CREDDA_COMPARE_WITH_BASE: 'yes' } });
     assert.deepEqual([r.base, r.count], [[null], '1']);
-    assert.match(r.annotations.join('\n'), /^::warning::The `compare-with-base` input is .*, which is neither true nor false, so it is off\./);
+    assert.match(r.annotations.join('\n'), /^::warning::The `compare-with-base` input is .*, so it is off\. To turn it on, write 'true' in lower case\./);
   });
   it('nothing was compared, so the output counts every proven finding', () => {
     assert.equal(onPull(unlabelled(MIXED), { env: { CREDDA_COMPARE_WITH_BASE: 'false' } }).count, '3');
