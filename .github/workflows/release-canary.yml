@@ -1,0 +1,92 @@
+# Runs the engine this commit pins, through this commit's action, on one package
+# with a known flaw and on the version that fixed it.
+#
+# WHY IT EXISTS. Every other check here reads files or compares digests. An
+# engine that downloads, verifies and proves nothing would pass all of them and
+# reach every user as a green job. This is the check that fails for that.
+#
+# THE RULE. `@v1` moves only to a commit on main whose `release-canary` run is
+# green. RELEASING in SYNC.md has the command that answers it.
+#
+# The two targets are a public advisory and its fix: flat 5.0.0 writes to the
+# shared object prototype from one input (GHSA-2j2x-2gpw-g8fm), and 5.0.2 does
+# not. Both are pinned by commit. The wider canary, 22 targets, stays in a
+# private repository and is still run before a release.
+name: release-canary
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - action.yml
+      - engine.lock.json
+      - launcher/**
+      - '*.mjs'
+      - .github/canary.mjs
+      - .github/workflows/release-canary.yml
+  pull_request:
+    paths:
+      - action.yml
+      - engine.lock.json
+      - launcher/**
+      - '*.mjs'
+      - .github/canary.mjs
+      - .github/workflows/release-canary.yml
+
+permissions:
+  contents: read
+  id-token: write # the engine is downloaded with a GitHub OIDC token
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  canary:
+    # A fork's pull request gets no OIDC token, so the engine cannot be fetched.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: canary (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: known flaw
+            ref: 38239cce29330b715d3e31aa96115641bfcc22bd # flat 5.0.0
+            expect: proven
+          - name: fixed version
+            ref: e5ffd664df8a1fcc05adc22dd0ac6a2b32a0955d # flat 5.0.2
+            expect: clean
+    steps:
+      # The action scans the workspace, so this repository must not be in it.
+      # It is checked out, moved beside the workspace, and used from there.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: action-under-test
+          persist-credentials: false
+      - run: mv action-under-test "$RUNNER_WORKSPACE/action-under-test"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: hughsk/flat
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      - uses: ./../action-under-test
+        id: achilles
+        with:
+          mode: security
+          upload-sarif: 'false'
+          # Our own test runs are not customer runs: send no receipt.
+          metering-url: ''
+
+      - name: The answer must be ${{ matrix.expect }}
+        if: ${{ !cancelled() }}
+        env:
+          EXPECT: ${{ matrix.expect }}
+          REPORT: ${{ steps.achilles.outputs.security-json-path }}
+          COUNT: ${{ steps.achilles.outputs.security-findings }}
+          REACH: ${{ steps.achilles.outputs.security-reach }}
+        run: node "$RUNNER_WORKSPACE/action-under-test/.github/canary.mjs"
