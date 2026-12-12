@@ -49,17 +49,14 @@ the outcome. A private repository also sends its licence key. See
 [Exactly what is sent](#exactly-what-is-sent).
 
 **What you will see.** The job is green whatever it finds. Open the run and read
-the job summary:
+the job summary. It starts with one of these:
 
-| The summary says | What it means | What to do |
+| The summary starts with | What it means | What to do |
 | --- | --- | --- |
-| *1 proven finding* (or more) | An exploit worked on your code and a separate witness run confirmed it. | Read the finding. The exploit program is under it. |
-| *No exploit succeeded* | Not a full pass. It covers only the classes below and the code the run reached. | Read *What this run reached* on the summary. |
-| *could not exercise this repository's code* | Your code was not tested. | The summary says why. Often the package was not built, or exports no functions. |
-
-A probe that says it succeeded, with nothing to confirm it, is a claim and not a
-finding. Today the summary only counts claims, under *What this run reached*, as
-"with a verdict this action does not know". They are in `security.json`.
+| **Achilles proved 1 finding.** | An exploit worked on your code and a separate witness run confirmed it. | Read the finding. It says what it is, where, the usual fix and the command that replays the exploit. |
+| **Nothing was proven in this run.** | Not a full pass. It covers only the classes below and the code the run reached. | Read *What this run reached* on the summary. |
+| **Nothing was proven. 2 claims need a person to look.** | A probe says it succeeded and nothing confirmed it. It may be wrong. | Check each place the summary lists. |
+| **Achilles could not exercise this repository's code.** | Your code was not tested. | The summary says why. Often the package was not built, or exports no functions. |
 
 **What it can prove.** Four classes, in JavaScript and TypeScript packages:
 prototype pollution, path traversal that writes a file, archive traversal, and
@@ -161,11 +158,11 @@ run. The witness does not cover every class yet, so coverage has two parts
 
 **A claim is not a finding.** The probe says it succeeded, and nothing
 independent confirmed it. Claims are not in `security-findings` and not in code
-scanning. They are in `security.json`, as probes with the verdict `CLAIMED`; a
-fuzz hit is under `dropped` in the fuzz record. Set `keep-report: 'true'` to keep
-that file. `REFUSED` means a witness checked a claim and it did not hold. On
-`main`, and on `@v1` from its next move, the job summary also counts claims by
-class and the `security-claims` output holds their number.
+scanning. The job summary counts them by class and says where each one is, up to
+20 of them, and the `security-claims` output holds the total. In `security.json`
+they are probes with the verdict `CLAIMED`; a fuzz hit is under `dropped` in the
+fuzz record. Set `keep-report: 'true'` to keep that file. `REFUSED` means a witness checked a claim
+and it did not hold. Refused claims are counted apart, never in `security-claims`.
 
 The fuzzer calls the package's exported functions for about a minute. The probes
 read JavaScript and TypeScript packages, and Python packages with a manifest at
@@ -226,7 +223,7 @@ Give the step an id and check the count after it:
 The job stays green whatever is found. The `security-findings` output counts
 only proven findings. A count above zero is safe to block a merge on. **A count
 of zero is not a full pass:** it says nothing about the classes in the second
-part of the table above, or about Python. The job goes
+part of the table above, or about Python. Every job summary says so. The job goes
 red only when the probes could not run, because a count of zero from a run that
 never happened would read exactly like a clean repository.
 
@@ -250,8 +247,6 @@ engine wrote nothing for is left out.
   nothing about that class.
 - *Timed out*, *crashed* and *not run* also say nothing about that class. A
   crash is a failure of Achilles.
-- *With a verdict this action does not know* counts claims and refused claims. From
-  the next `@v1` move the summary names them instead:
 - *Claimed* means the probe says it succeeded and nothing independent confirmed
   it. *Refused* means a witness checked the claim and it did not hold. Neither is
   a finding, and neither is clean.
@@ -922,7 +917,7 @@ If you have pinned either input explicitly, nothing here affects you.
 | Output | Mode | Value |
 | --- | --- | --- |
 | `security-findings` | security | How many findings were proven. Claims are not counted, so `0` says nothing about the classes that can only be reported as claims. See *Security mode*. |
-| `security-claims` | security | **Not on `@v1` yet.** How many probe successes and fuzzer hits nothing independent confirmed. Not findings, and many are wrong: 12 of 29 fired on already fixed versions on our npm scorecard. See *Security mode* before you gate on it. Empty when the engine listed no probes. |
+| `security-claims` | security | How many probe successes and fuzzer hits nothing independent confirmed. Not findings, and many are wrong: 12 of 29 fired on already fixed versions on our npm scorecard. See *Security mode* before you gate on it. Empty when the engine listed no probes. |
 | `sarif-path` | security | Absolute path of the SARIF file on the runner. |
 | `security-fixes` | security | With `fix` on, how many fixes the check-fix gates proved (`FIX_PROVEN`). Empty when `fix` is off. |
 | `fix-patches` | security | With `fix` on, a directory on the runner holding each proven patch and its pull request body, for `actions/upload-artifact`. Empty when no fix was proven. |
@@ -1343,22 +1338,22 @@ because that list is what somebody reads before they open the log.
 
 | What went wrong | Step that goes red | What you do |
 | --- | --- | --- |
-| The job has no `id-token: write` | *Fetch and verify the Credda engine* | Add the line. The message prints the line to add. |
-| Private repository, no licence | *Fetch and verify the Credda engine* | `402`, with the sentence the service wrote and a link to ask for a licence. Pass it as `license: ${{ secrets.CREDDA_LICENSE }}`. Public repositories never see this. |
-| A pull request from a fork | *Fetch and verify the Credda engine* | Skip the job on forks, with the `if:` line in [the workflow](#add-it-to-a-repository). GitHub gives those jobs no id-token, so adding the permission does not help. |
+| The job has no `id-token: write` | *Fetch and verify the Achilles engine* | Add the line. The message prints the whole `permissions:` block for the mode. |
+| Private repository, no licence | *Fetch and verify the Achilles engine* | `402`, with the sentence the service wrote, the `license` line to add and a link to ask for one. Public repositories never see this. |
+| A pull request from a fork | *Fetch and verify the Achilles engine* | Skip the job on forks, with the `if:` line in [the workflow](#add-it-to-a-repository). GitHub gives those jobs no id-token, so adding the permission does not help. |
 | `mode: security` on a runner that is not Linux | *Refuse a runner that cannot run the exploit probes* | Set `runs-on: ubuntu-latest`. |
-| `mode: security`, and the engine stopped before it wrote a result | *Run Credda* | Read the engine's message just above the error. On a self-hosted runner, check that Docker is running. |
-| Your package did not load, or exports nothing | none | The job is green, and the summary says your code was not tested and what to check. See *What this run reached*. |
-| Our service or bucket is down | *Fetch and verify the Credda engine* | Nothing on your side. Three attempts, then the job fails saying it is our outage. Mirror the archive if you cannot tolerate it. |
-| The downloaded bytes do not match `engine.lock.json` | *Fetch and verify the Credda engine* | The job fails printing both digests and `NOTHING WAS EXECUTED`. Nothing was written to disk. |
+| `mode: security`, and the engine stopped before it wrote a result | *Run Achilles* | Read the engine's message just above the error. On a self-hosted runner, check that Docker is running. |
+| Your package did not load, or exports nothing | none | The job is green with a warning, and the summary says your code was not tested and what to check. See *What this run reached*. |
+| Our service or bucket is down | *Fetch and verify the Achilles engine* | Nothing on your side. Three attempts, then the job fails saying it is our outage. Mirror the archive if you cannot tolerate it. |
+| The downloaded bytes do not match `engine.lock.json` | *Fetch and verify the Achilles engine* | The job fails printing both digests and `NOTHING WAS EXECUTED`. Nothing was written to disk. |
 | `sandbox: docker` on a non-Linux runner | *Refuse a plane the runner cannot isolate* | Use `ubuntu-latest`. The action refuses rather than falling back to running your code on the host. |
 | No `mode` on a push workflow | none | The job is green and tested nothing, because the default mode waits for a labelled issue. Set `mode: security`. |
-| The event is not the label this action runs on | *Run Credda* | Nothing. The step logs `Skipping:` and exits 0 -- a green job, not a red one. |
+| The event is not the label this action runs on | *Run Achilles* | Nothing. The step logs `Skipping:` and exits 0 -- a green job, not a red one. |
 | The metering receipt fails | none | Nothing. It cannot redden a build, in any direction. See *It cannot break your job*. |
 | `open-pull-request: 'true'`, and the org forbids Actions opening pull requests | *Open a pull request with the verified fix* | An admin turns on *Allow GitHub Actions to create and approve pull requests* under Settings -> Actions -> General. The branch was pushed; anyone can open the proposal by hand meanwhile. |
 | `open-pull-request: 'true'` without `contents: write` / `pull-requests: write` | *Open a pull request with the verified fix* | Add both to your workflow's `permissions:` block. The message names them. The report comment is already posted by then. |
 | `open-pull-request: 'true'`, and your checkout ran with `persist-credentials: false` | *Open a pull request with the verified fix* | Drop that setting on this workflow's `actions/checkout` step, or configure a credential for `origin` yourself. It removes the token git pushes with, and Achilles has none of its own to fall back on. Adding scopes will not fix it, so the message says that rather than quoting git. |
-| `pr-comment: 'true'` without `pull-requests: write` | none | Add it to your workflow's `permissions:` block. The *Run Credda* log has a warning naming it. The job result does not change. |
+| `pr-comment: 'true'` without `pull-requests: write` | none | Add it to your workflow's `permissions:` block. The *Run Achilles* log has a warning naming it. The job result does not change. |
 | `pr-comment: 'true'` on a pull request from a fork | none | Nothing. The token is read-only there, so nothing is attempted, and the log says so. |
 | `open-pull-request: 'true'` and the run proved no fix | none | Nothing. No pull request is opened, the job stays green, and the job summary says which of the conditions was not met. |
 
