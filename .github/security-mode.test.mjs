@@ -1138,6 +1138,17 @@ describe('compare-with-base: a comparison that could not run', () => {
     says(r, /The engine was given the base commit and wrote no comparison\. This is an Achilles failure\./);
     assert.equal(r.count, '3');
   });
+  it('a comparison whose counts are not those of its findings: no label in it is believed', () => {
+    const good = engineReport([MIXED[0]]);
+    assert.equal(newOrUnknown(good), 0);
+    for (const counts of [{ introduced: 1, preExisting: 0, unattributed: 0 }, { introduced: 0, preExisting: 2, unattributed: 0 }, {}, undefined]) {
+      const r = onPull({ ...good, attribution: { ...good.attribution, counts } });
+      says(r, /The engine's comparison does not match its own findings, so it is not used\. This is an Achilles failure\./);
+      assert.equal(r.count, '1', JSON.stringify(counts));
+      assert.doesNotMatch(r.summary, /older finding|\*\*Compared with the base:\*\* 1/);
+    }
+    for (const attribution of ['yes', 1, [], null]) assert.equal(onPull({ ...good, attribution }).count, '1', JSON.stringify(attribution));
+  });
   it('a directory that is not a checkout, a checkout of something else, and a fork that does not hold the base', () => {
     const { root, git, moved, head, eventOf, branch } = history();
     const bare = join(root, 'no-git');

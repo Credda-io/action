@@ -404,8 +404,17 @@ export const newOrUnknown = (result) => {
   return [...introduced, ...unknown].filter((f) => !onlyClaimed(f)).length;
 };
 
-/** The comparison the engine wrote, or null when there is none. */
-const comparison = (result) => (result?.attribution !== null && typeof result?.attribution === 'object' ? result.attribution : null);
+/**
+ * The comparison the engine wrote, or null when there is none to rely on. The engine counts its labels as it writes them, so
+ * a count that is not the number of findings with that label means the record is damaged, and no label in it is believed.
+ */
+export function comparison(result) {
+  const record = result?.attribution;
+  if (record === null || typeof record !== 'object') return null;
+  const { findings } = securityCounts(result);
+  const adds = (key, label) => record.counts?.[key] === findings.filter((f) => f?.attribution?.label === label).length;
+  return adds('introduced', 'INTRODUCED') && adds('preExisting', 'PRE_EXISTING') && adds('unattributed', 'UNATTRIBUTED') ? record : null;
+}
 
 /** The proven findings by what the comparison said of each. No comparison, or a label this action does not know, is `unknown`. */
 export function byAge(result) {

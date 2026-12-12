@@ -108,6 +108,7 @@ import {
   alsoThroughText,
   classToken,
   codeSpan,
+  comparison,
   comparisonLines,
   exploitLanguage,
   extraProbeEnv,
@@ -1290,8 +1291,10 @@ async function security() {
     die('Achilles security wrote a result with no list of findings, so nothing is reported. This is an Achilles failure, not a result about your code.');
   }
   const { findings, probes, fuzzed } = securityCounts(result);
-  if (compare?.why === '' && (result.attribution ?? null) === null) {
-    compare.why = 'The engine was given the base commit and wrote no comparison. This is an Achilles failure.';
+  if (compare?.why === '' && comparison(result) === null) {
+    compare.why = (result.attribution ?? null) === null
+      ? 'The engine was given the base commit and wrote no comparison. This is an Achilles failure.'
+      : "The engine's comparison does not match its own findings, so it is not used. This is an Achilles failure.";
   }
   const sarif = join(out, 'security.sarif');
 
