@@ -1253,8 +1253,7 @@ from your runner, to your URL, and nowhere else. Set one input:
 ```
 
 A `hooks.slack.com` incoming webhook gets one sentence in Slack's `{text}`
-shape; any other URL gets a JSON body with seven fields, and in security mode an
-eighth, `provenFindings`: `investigationId`,
+shape; any other URL gets a JSON body with seven fields: `investigationId`,
 `repository`, `outcome`, `statedFindings`, `established`, `reportUrl` (this
 run's URL on GitHub, or `null`) and `actionVersion`. Every one of them is
 already an output of this action or a value GitHub provides; the step never
@@ -1270,8 +1269,8 @@ runner with your data for the address you typed. Nothing about it reaches
 Achilles.
 
 **It sends nothing for a run that found nothing.** The request is made only
-when the run proved a finding (security mode), established something
-(investigate mode) or stated at least one finding (discover mode); otherwise the step says so in the log and sends
+when the run established something (investigate mode) or stated at least one
+finding (discover mode); otherwise the step says so in the log and sends
 nothing. When `notify-url` is empty the step is skipped and says nothing at all.
 
 **It cannot fail your job.** One request, a ten-second timeout, no retry. A
