@@ -43,10 +43,23 @@ a minute of each was the fuzzer, which has a 60-second budget for each package.
 In a monorepo up to 10 packages are scanned, each with its own budget, so expect
 far longer. No model is called and no API key is needed.
 
-**What is sent to us.** Not your code. The job sends a token signed by GitHub that
-names the repository, to fetch the engine, and one receipt with hashed names and
-the outcome. A private repository also sends its licence key. See
-[Exactly what is sent](#exactly-what-is-sent).
+**What it installs.** Your package's dependencies, in a container, from the public
+npm registry or PyPI. Your `.npmrc` and your lockfile are not used. So private
+packages do not install, and the versions tested can differ from the ones you
+ship. See [How your package is installed](#how-your-package-is-installed).
+
+**What is sent to us.** Not your code. Two requests:
+
+1. One fetches the engine. It carries a token signed by GitHub that names, in
+   plain text, the repository, its owner, the login that started the run, the
+   branch and the commit.
+2. One is a receipt: hashed names, whether anything was proven, and how long the
+   run took. A guessed name can be checked against its hash, so the hashes are
+   not a secret.
+
+If you set `license`, both can carry the key. See
+[Exactly what is sent](#exactly-what-is-sent) and
+[Which hosts a run contacts](#which-hosts-a-run-contacts).
 
 **What you will see.** The job is green whatever it finds. Open the run and read
 the job summary:
@@ -61,6 +74,10 @@ A probe that says it succeeded, with nothing to confirm it, is a claim and not a
 finding. Today the summary only counts claims, under *What this run reached*, as
 "with a verdict this action does not know". They are in `security.json`.
 
+**Who can read it.** The summary holds the working exploit program of each proven
+finding, and no input leaves it out. Anyone who can read the repository can read
+the summary. On a public repository that is everyone.
+
 **What it can prove.** Four classes, in JavaScript and TypeScript packages:
 prototype pollution, path traversal that writes a file, archive traversal, and
 injection to execution (with `extra-probes: injection`). Everything else it
@@ -70,7 +87,20 @@ in [Security mode](#security-mode).
 **If the job is red,** it could not run. The first line of the error says what to
 change, and [How it fails](#how-it-fails) lists each case.
 
-**To block a merge on a proven finding,** see
+**On a private repository,** do this before the first run:
+
+- Save your licence as the Actions secret `CREDDA_LICENSE` and uncomment the
+  `license` line. Without it the job fails at the fetch step.
+- Save the same licence as a Dependabot secret too. GitHub gives a Dependabot pull
+  request no Actions secrets, so without it that job is red.
+- For the alerts under the Security tab, add `actions: read` under `permissions:`
+  and turn on GitHub Code Security. Without both, the job still passes and the
+  findings stay on the summary.
+- A dependency that is only in a private registry makes the install fail, and then
+  your code is not tested.
+
+**To block a merge on a proven finding,** add a step that fails the job, and make
+its check required: see
 [Failing the job](#failing-the-job-on-a-proven-finding). The other modes start
 from an issue or only read the source: see [Five modes](#five-modes).
 
@@ -175,11 +205,14 @@ Your package is installed in a container, and every probe runs in a second
 container with no network, a memory cap and a timeout. npm installs with
 install scripts off. pip has no such switch, so a Python package's build code
 runs in the install container. Your checkout is copied first, so nothing is
-written into it.
+written into it. [How your package is installed](#how-your-package-is-installed)
+says which registry is used and what does not install.
 
-Each finding on the job summary carries the exploit program that proved it and
-the command that runs it, so anyone can run it again. It runs without a sandbox
-on your machine, so use a throwaway copy. Results that were not proven (clean, no verdict, or a
+Each finding on the job summary carries the exploit program that proved it, so
+anyone who can read the summary can run it again, with `node` from the package's
+own directory. On a public repository that is everyone, and it may be before you
+have a fix. It runs without a sandbox on your machine, so use a throwaway copy.
+Results that were not proven (clean, no verdict, or a
 probe of ours that crashed) are never called findings. Their counts are on the
 job summary under *What this run reached*, and the rest stays in
 `security.json` on the runner.
@@ -197,7 +230,14 @@ code scanning is available when GitHub Code Security features are enabled for
 the repository"
 ([GitHub docs](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github)).
 GitHub Code Security is a paid product on the GitHub Team and Enterprise plans.
-Without it the upload is refused, the job still passes, and the proven findings
+On a private repository the upload also needs one more line under `permissions:`,
+which GitHub's example on that page marks as needed there only:
+
+```yaml
+  actions: read            # private repositories only
+```
+
+Without both, the upload is refused, the job still passes, and the proven findings
 stay on the job summary. Set `upload-sarif: 'false'` to skip the upload.
 
 The workflow is at the [top of this page](#add-it-to-a-repository). To run it on
@@ -207,6 +247,61 @@ a schedule as well, add this under `on:`:
   schedule:
     - cron: '0 6 * * 1'
 ```
+
+#### How your package is installed
+
+This is what engine v0.1.31 does. The scan works on a copy of your checkout,
+without `.git` and without `node_modules`.
+
+**JavaScript and TypeScript.** npm installs the copy in a `node:22-slim`
+container, whichever package manager you use.
+
+- **Only the public npm registry.** The address is fixed to `registry.npmjs.org`,
+  and no input changes it. The copy's `.npmrc` is deleted. Registry settings for
+  yarn and pnpm are not read.
+- **Private packages do not install.** No registry token is used. npm asks the
+  public registry for every dependency by name, so the names of your private
+  packages are sent to it. If a public package has the same name and a matching
+  version, npm installs that one.
+- **The lockfile is not followed.** `package-lock.json` and `npm-shrinkwrap.json`
+  are deleted from the copy. `yarn.lock` and `pnpm-lock.yaml` are not followed
+  either. npm picks versions that match the ranges in your `package.json` on the
+  day of the run. They can differ from the versions you ship, and from one run to
+  the next. The report does not list them.
+- Dependencies only, not `devDependencies`. In a monorepo, a development
+  dependency that the package's own source imports is installed too.
+- A dependency written as a URL in `package.json` is fetched from that URL. One
+  hosted in git does not install, because the image has no git.
+- When npm refuses the tree over a peer dependency conflict, the install is tried
+  once more with `--legacy-peer-deps`, and the report says so.
+
+**When the install fails, the job stays green.** The job summary opens by saying
+that this repository's code could not be exercised because the package did not
+install, and quotes npm's error. `security-reach` has `limited: true`. In a
+monorepo where only some packages failed it has `partial: true`, and the summary
+names them. The same error is in `security.json`, as `installError`.
+
+**Python.** pip runs in a `python:<version>-slim` container (3.10 to 3.14, 3.12
+unless your project asks for another).
+
+- pip builds and installs the package at the repository root, then the
+  dependencies it declares, all from PyPI. `uv.lock`, `poetry.lock` and
+  `Pipfile.lock` are not read.
+- When the package does not build, its modules are copied from the source, and
+  the dependencies come from `pyproject.toml`, the first requirements file found,
+  or `Pipfile`.
+- A private index is not used. Pip options in a requirements file, such as
+  `--index-url`, are not applied, and a dependency given as a git address, a URL
+  or a path is not fetched.
+- Wheels come first. A dependency without one is built, and build code runs with
+  network access in the install container.
+- What did not install is in `security.json`, under `python`:
+  `dependenciesFailed`, `skippedRequires` and `buildError`.
+
+**With `fix`,** one more install runs, to check a patch against your own test
+suite. For a JavaScript package that one does read the `.npmrc` in your
+repository, and `package-lock.json` when there is one. The container does not get
+the runner's environment, so a registry token kept in a secret is not there.
 
 #### Failing the job on a proven finding
 
@@ -223,8 +318,20 @@ Give the step an id and check the count after it:
           exit 1
 ```
 
-The job stays green whatever is found. The `security-findings` output counts
-only proven findings. A count above zero is safe to block a merge on. **A count
+**A red job does not block a merge on its own.** Make its check required in your
+branch rules. In the workflow at the top of this page the check is called
+`security`. Two cases to know:
+
+- A pull request from a fork skips this job, and GitHub reports a skipped job as
+  passed, even when the check is required
+  ([GitHub docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
+  So it can be merged untested. The push to your main branch after the merge is
+  tested.
+- On a private repository, a Dependabot pull request stays red until the licence
+  is a Dependabot secret too.
+
+Without the second step the job stays green whatever is found. The
+`security-findings` output counts only proven findings. A count above zero is safe to block a merge on. **A count
 of zero is not a full pass:** it says nothing about the classes in the second
 part of the table above, or about Python. The job goes
 red only when the probes could not run, because a count of zero from a run that
@@ -246,6 +353,10 @@ engine wrote nothing for is left out.
 
 - *Clean* means the probe ran against code it could drive and no exploit
   succeeded.
+  For slow regular expressions, *clean* also depends on your runner. Today the
+  check compares the time a pattern takes with a fixed limit, so a faster machine
+  can call a slow pattern clean. We have seen one engine claim a pattern on one
+  machine and call it clean on another.
 - *Abstained* means the probe had nothing it could drive or measure, so it says
   nothing about that class.
 - *Timed out*, *crashed* and *not run* also say nothing about that class. A
@@ -287,6 +398,7 @@ The same facts are in the `security-reach` output as one line of JSON:
   workspace report: at least one package was not tested or was over the cap.
   On a report of one package: the engine listed something as *NOT TESTED*. An
   engine older than v0.1.19 writes no such list, so `partial` is `false` there.
+- `claimed` and `refused` are on `main` only, until `@v1` moves.
 - `packages` is `null` on a report of one package. On a workspace report it
   holds the package counts: `found`, `scanned`, `exercised`, `notTested` and
   `overCap`.
@@ -569,9 +681,21 @@ nothing, and the note it posts says so in its first sentence.
 Achilles is pre-release and is not offered to customers yet. This section
 documents the configuration as it runs with the early teams we work with.
 
-`@v1` is the tag to pin. It moves with each engine release. `main` can be ahead of
-it: what is not on `@v1` yet is under *Unreleased* in `CHANGELOG.md`. The older
-`v1.0.0` release pins an earlier engine, so do not pin that one.
+**What to pin.** `@v1` is a moving tag. We move it with each engine release, so a
+workflow on `@v1` can change without a change on your side. To stay on one
+version, pin a commit. This is the commit `@v1` points at on 2026-12-12, with
+engine v0.1.31:
+
+```yaml
+      - uses: achilleshq/action@e2de67073ac58bddbbb54abdf4a395462036b214
+```
+
+A commit fixes the action and, through its `engine.lock.json`, the engine. It does
+not fix the container images, which are used by tag (such as `node:22-slim`), or
+the versions of your dependencies that a scan installs. There is no fixed version
+tag for a current engine yet. The only release, `v1.0.0`, pins engine v0.1.5, so
+do not use it. `main` can be ahead of `@v1`: what is not on `@v1` yet is under
+*Unreleased* in `CHANGELOG.md`.
 
 ```yaml
 # .github/workflows/credda.yml
@@ -698,7 +822,9 @@ the job asking is entitled -- free on a public repository, licensed on a private
 one -- and the way it decides is a **GitHub Actions OIDC token**. With
 `id-token: write`, the job can ask GitHub for a short-lived token stating which
 repository is running, who owns it, and whether it is public or private. GitHub
-signs those statements; Achilles checks the signature.
+signs those statements; Achilles checks the signature. GitHub also puts other
+facts about the run in the same token, such as who started it, the branch and the
+commit. They are listed in [Exactly what is sent](#exactly-what-is-sent).
 
 What `id-token: write` grants:
 
@@ -722,7 +848,8 @@ access does not scale past a handful of customers. OIDC distributes nothing, so
 there is nothing to leak.
 
 **If you would rather not grant it**, see *Running without depending on
-Achilles* below -- mirroring the artifact removes the OIDC step entirely.
+Achilles* below -- a copy of the engine on your own storage removes the OIDC step
+entirely.
 
 ### What happens when Achilles is down
 
@@ -732,10 +859,10 @@ Achilles operated could stop your build. Now our service is in front of every
 run.
 
 When it happens the failure names itself. The step is called *Fetch and verify
-the Achilles engine* and the message says whose problem it is:
+the Credda engine* and the message says whose problem it is:
 
 ```
-Achilles could not reach its engine service at https://backend.credda.io/v1/engine
+Credda could not reach its engine service at https://backend.credda.io/v1/engine
 (<the network error>). This is an outage on our side or a network problem on the
 runner, not a problem with your repository.
 ```
@@ -753,24 +880,68 @@ engine download is load-bearing, because it is the code itself.
 
 ### Running without depending on Achilles
 
-Mirror the artifact once, and no request is made to Achilles at all -- not for
-the engine, not for a token -- and `id-token: write` is not needed:
+Two inputs remove both requests to us. They are separate:
 
 ```yaml
-- uses: achilleshq/action@v1
+- uses: achilleshq/action@e2de67073ac58bddbbb54abdf4a395462036b214
   with:
-    engine-archive: /opt/credda/engine-vX.Y.Z.tar.gz
+    engine-archive: /opt/credda/engine-v0.1.31.tar.gz   # no engine request, no token
+    metering-url: ''                                    # no receipt
 ```
+
+`engine-archive` alone stops the engine request, and then `id-token: write` is not
+needed. The receipt is still sent until `metering-url` is empty.
 
 The path is read on the runner, so getting the file there is your step, not
 ours: a checkout, an `actions/cache` restore, an `aws s3 cp`, whatever you
-already use. The version in the file name has to be the one the tag you pinned
-expects. `engine.lock.json` on the tag you pin names it.
+already use. The copy is checked against the same digest in the same
+`engine.lock.json`, so this weakens nothing. The archive for a given commit never
+changes. `@v1` does move, and then an old copy fails the digest check, so pin a
+commit when you keep a copy.
 
-The mirrored copy is verified against the **same** digest in the same
-`engine.lock.json`, so this removes the availability dependency and weakens
-nothing. The artifact for a given tag is byte-stable, so mirroring is a copy
-rather than a subscription. Ask us for the artifact matching the tag you pin.
+**How to get the archive.** There is no download page and no release file. The
+service gives the archive only to a GitHub Actions job that shows its token, so a
+job on a runner that can reach `backend.credda.io` has to save it once. This job
+does that with the launcher's own code:
+
+```yaml
+name: Save the engine archive
+on: workflow_dispatch
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: achilleshq/action
+          ref: e2de67073ac58bddbbb54abdf4a395462036b214   # the commit you pin
+      - env:
+          CREDDA_LICENSE: ${{ secrets.CREDDA_LICENSE }}   # private repositories only
+        run: |
+          node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            import { DEFAULT_ENGINE_URL, download, mintIdToken } from "./launcher/fetch-engine.mjs";
+            import { parseLockfile, verifyDigest } from "./launcher/integrity.mjs";
+            const lock = parseLockfile(readFileSync("engine.lock.json", "utf8"));
+            const bytes = await download({
+              endpoint: DEFAULT_ENGINE_URL,
+              version: lock.version,
+              licenseKey: process.env.CREDDA_LICENSE ?? "",
+              token: await mintIdToken(),
+            });
+            verifyDigest("the engine archive", bytes, lock.archiveDigest);
+            writeFileSync(`engine-${lock.version}.tar.gz`, bytes);
+          '
+      # Next: copy engine-v0.1.31.tar.gz to storage your runners can read.
+```
+
+**What this does not give you.** A security run still pulls its container images
+and installs your dependencies from the public registries. No input points those
+at a mirror. So on a runner with no outside access at all, the install fails for
+any package that has dependencies, and the run does not test your code.
 
 ### How the engine gets here, and why you can trust it
 
@@ -835,9 +1006,9 @@ bots. The other order -- opened, then labelled later -- cannot be prevented,
 because the note is already posted; the note names the label that runs the full
 investigation, so the report that arrives later is the follow-up it pointed at.
 
-> **Pin a tag.** A branch is whatever was last pushed to it, and pinning one
-> means agreeing in advance to run code nobody has shown you, in your own
-> repository, with your own token. Pin `@v1`, or a commit SHA.
+> **Do not pin a branch.** A branch is whatever was last pushed to it. `@v1` is a
+> tag we move at each engine release. A commit SHA never moves. If your policy
+> does not allow a moving tag, pin the commit, as [Setup](#setup) shows.
 
 ### Why you create the label rather than the workflow creating it for you
 
@@ -880,10 +1051,10 @@ trigger.
 | `jira-base-url`, `jira-email`, `jira-api-token`, `jira-project-key` | `''` | **Opt-in.** Security mode files one Jira Cloud issue per proven finding. All four are required. The URL must be https on a public host. |
 | `jira-issue-type` | `'Bug'` | The Jira issue type to create. |
 | `max-issues` | `'10'` | The most issues one run may create in Linear, and the most in Jira (each has its own cap). |
-| `license` | `''` | **Required on a private repository**, which will not start without one; never asked for and never read on a public one. It also enables decline replies on a private repository. Pass a secret, never a literal. |
-| `metering-url` | `https://backend.credda.io/v1/runs` | Where one run receipt goes. Set to `''` for no request of any kind. |
+| `license` | `''` | **Required on a private repository**, which will not start without one. A public one does not need it, and our service does not read it there, but the engine request carries it whenever it is set. It also enables decline replies on a private repository. Pass a secret, never a literal. |
+| `metering-url` | `https://backend.credda.io/v1/runs` | Where one run receipt goes. Set to `''` to send no receipt. The engine request is separate: see `engine-archive`. |
 | `engine-url` | `https://backend.credda.io/v1/engine` | Where the engine is fetched from. Whatever it returns is still checked against the digest in this repository's `engine.lock.json`, so pointing it somewhere hostile produces a failed job, not a compromised one. |
-| `engine-archive` | `''` | Path on the runner to a mirrored copy of the engine archive. When set, **no request is made to Achilles and no OIDC token is minted**; the copy goes through the identical digest check. |
+| `engine-archive` | `''` | Path on the runner to a mirrored copy of the engine archive. When set, **no engine request is made and no OIDC token is minted**; the copy goes through the identical digest check. The receipt is still sent unless `metering-url` is `''`. |
 
 Every input has a default and none is required on a public repository, so
 `uses:` with no `with:` block at all is a working configuration, for the default
@@ -956,7 +1127,8 @@ If you have pinned either input explicitly, nothing here affects you.
   in.** The `investigate` install needs `contents: read`, `issues: write` and
   `id-token: write`, nothing else. Security mode needs `contents: read`,
   `id-token: write` and `security-events: write`, the last for the code
-  scanning upload. Not `contents: write` and not `pull-requests: write`: on a default install
+  scanning upload, which needs `actions: read` as well on a private repository.
+  Not `contents: write` and not `pull-requests: write`: on a default install
   this launcher creates no branch, pushes no commit and opens no pull request,
   so it asks for neither, and the token it holds cannot write to your
   repository whatever happens inside the engine. Those two scopes are needed
@@ -975,17 +1147,49 @@ If you have pinned either input explicitly, nothing here affects you.
   `--body-file` into the comment. It is never interpolated into a shell, and
   the runner's workflow-command parsing is suspended around the one stream that
   quotes it.
-- **No package manager, ever, and one download that is verified.** The action
-  runs no package manager, reads no lockfile, resolves no dependency, and
-  fetches nothing from any registry. The only thing it sets up is a Node 24
-  runtime, which the hosted runners largely have already.
+- **The action installs nothing on the runner except Node.** It runs no package
+  manager there. It sets up Node 24, which the hosted runners largely have
+  already. On `@v1` today that step can also restore and save GitHub's npm cache,
+  when your `package.json` names npm in `packageManager`.
 
-  It does make exactly one network fetch of code: the engine, from the Achilles
-  service, checked against a SHA-256 digest committed in this repository
-  before a byte reaches the disk. That is a real change from the version that
-  shipped the engine in `bundle/` and fetched nothing at all -- see *How the
-  engine gets here* and *What happens when Achilles is down* above, both of
-  which say what it costs.
+  The engine is the one download the action makes itself, checked against a
+  SHA-256 digest committed in this repository before a byte reaches the disk.
+  See *How the engine gets here* and *What happens when Achilles is down* above.
+
+  The engine then does its own work in containers, and that work installs
+  packages. `security` mode installs your package with npm or pip: see
+  [How your package is installed](#how-your-package-is-installed). `investigate`
+  and `sweep` build a sandbox image and install your repository's dependencies in
+  it. `discover` and `triage` install nothing.
+
+### Which hosts a run contacts
+
+**Read from the code of `@v1` (engine v0.1.31) on 2026-12-12. Not yet recorded on
+a run.** Use it to plan a firewall rule, and test the rule before you rely on it.
+The runner's own traffic to GitHub, and the other steps of your workflow, are not
+listed. Where a tool picks its own host (apt, pip, rustup, Maven), the table names
+that tool's default.
+
+| Host | Modes | Why | What removes it |
+| --- | --- | --- | --- |
+| The address GitHub gives the job for tokens, under `actions.githubusercontent.com` | all | To get the signed token | `engine-archive` |
+| `backend.credda.io` (`/v1/engine`) | all | The engine archive | `engine-archive` |
+| `backend.credda.io` (`/v1/runs`) | `security`, `investigate`, `triage` | The receipt | `metering-url: ''` |
+| GitHub, or `nodejs.org` | all | Node 24, when the runner does not have it, and the npm cache described above | nothing |
+| Docker Hub | `security` | `node:22-slim`, and `python:<version>-slim` for a Python package. An image already on the runner is not pulled again | nothing |
+| `registry.npmjs.org` | `security` | Your package's dependencies | nothing |
+| `pypi.org`, `files.pythonhosted.org` | `security`, with a Python package at the root | Dependencies, build tools and the Atheris fuzzer | nothing |
+| Debian's package servers | `security`, when a claim goes to the witness, and with `extra-probes: ssrf` | Tools for a second image, built on the runner | nothing |
+| Any URL your `package.json` or a dependency names, and any host a Python package's build code calls | `security` | The install step has network access | nothing |
+| GitHub's API | `security` | The code scanning upload | `upload-sarif: 'false'` |
+| GitHub's API | the mode that uses each input | Comments, pull requests and failed job labels | `comment: 'false'`; `pr-comment`, `open-pull-request` and `ci-verdict` are off by default |
+| Docker Hub, Debian, `go.dev`, `sh.rustup.rs` and `static.rust-lang.org`, `rubygems.org`, `dlcdn.apache.org`, `repo.maven.apache.org`, `builds.dotnet.microsoft.com`, `github.com`, `registry.npmjs.org` | `investigate`, `sweep` | Building the sandbox image | nothing |
+| The hosts your repository's own install uses | `investigate`, `sweep` | Installing its dependencies in the sandbox, before the network is removed | nothing |
+| `api.anthropic.com`, or your `model-base-url`, or `integrate.api.nvidia.com` when only a model key is set | `security` with `fix`, `investigate`, `sweep` | Your own model. It is sent parts of your source code | Off until you pass a key |
+| Your webhook, `hooks.slack.com`, `api.linear.app`, your Jira site | the mode that uses each input | Messages and issues you asked for | Off by default |
+
+The containers that run exploit probes, the fuzzer and the witness have no
+network.
 
 ### Using your own model
 
@@ -1260,13 +1464,11 @@ already an output of this action or a value GitHub provides; the step never
 opens the report, so the body cannot carry issue text, code, paths or a
 reporter's words.
 
-**Why this runs on your runner and not on our side.** The Achilles backend
-never receives a run's facts -- the metering receipt below carries salted
-hashes, an outcome token and a version, and nothing else -- so there is no
-server of ours that could tell your channel what a run found without first
-being sent the things it has been promised it never sees. The POST leaves your
-runner with your data for the address you typed. Nothing about it reaches
-Achilles.
+**Why this runs on your runner and not on our side.** The Achilles backend is
+never sent what a run found. The receipt below says whether something was proven,
+and not what or where. So no server of ours could write this message. The POST
+leaves your runner with your data for the address you typed. Nothing about it
+reaches Achilles.
 
 **It sends nothing for a run that found nothing.** The request is made only
 when the run established something (investigate mode) or stated at least one
@@ -1344,11 +1546,12 @@ because that list is what somebody reads before they open the log.
 | What went wrong | Step that goes red | What you do |
 | --- | --- | --- |
 | The job has no `id-token: write` | *Fetch and verify the Credda engine* | Add the line. The message prints the line to add. |
-| Private repository, no licence | *Fetch and verify the Credda engine* | `402`, with the sentence the service wrote and a link to ask for a licence. Pass it as `license: ${{ secrets.CREDDA_LICENSE }}`. Public repositories never see this. |
+| Private repository, no licence | *Fetch and verify the Credda engine* | `402`, with the sentence the service wrote and a link to ask for a licence. Pass it as `license: ${{ secrets.CREDDA_LICENSE }}`. For a Dependabot pull request, save it as a Dependabot secret too. Public repositories never see this. |
 | A pull request from a fork | *Fetch and verify the Credda engine* | Skip the job on forks, with the `if:` line in [the workflow](#add-it-to-a-repository). GitHub gives those jobs no id-token, so adding the permission does not help. |
 | `mode: security` on a runner that is not Linux | *Refuse a runner that cannot run the exploit probes* | Set `runs-on: ubuntu-latest`. |
 | `mode: security`, and the engine stopped before it wrote a result | *Run Credda* | Read the engine's message just above the error. On a self-hosted runner, check that Docker is running. |
 | Your package did not load, or exports nothing | none | The job is green, and the summary says your code was not tested and what to check. See *What this run reached*. |
+| `mode: security`, and a dependency did not install, such as one from a private registry | none | The job is green, and the summary says your code was not exercised. Private registries are not supported. See *How your package is installed*. |
 | Our service or bucket is down | *Fetch and verify the Credda engine* | Nothing on your side. Three attempts, then the job fails saying it is our outage. Mirror the archive if you cannot tolerate it. |
 | The downloaded bytes do not match `engine.lock.json` | *Fetch and verify the Credda engine* | The job fails printing both digests and `NOTHING WAS EXECUTED`. Nothing was written to disk. |
 | `sandbox: docker` on a non-Linux runner | *Refuse a plane the runner cannot isolate* | Use `ubuntu-latest`. The action refuses rather than falling back to running your code on the host. |
@@ -1414,8 +1617,42 @@ a licence by either endpoint, and every mode runs on them with no signup. That i
 
 ### Exactly what is sent
 
-One `POST`, at most once per job, of a JSON body under 400 bytes. It has nine
-fields and there are no others:
+Two requests go to `backend.credda.io`, both over TLS. Neither carries your code.
+
+#### 1. The engine request, in every mode
+
+A `POST` to `/v1/engine` before anything runs, tried up to three times. It is not
+sent when `engine-archive` is set.
+
+| What | Value | Form |
+| --- | --- | --- |
+| `Authorization` header | the token GitHub signed for this job | **plain text: anyone who holds it can read it** |
+| `v` | the integer `1` | plain |
+| `version` | the engine version, e.g. `v0.1.31` | plain |
+| `licenseKey` | the `license` input | **plain, whenever the input is set, on a public repository too** |
+
+GitHub writes the token, and this action cannot leave anything out of it.
+[GitHub's list](https://docs.github.com/en/actions/reference/security/oidc) is the
+full one. It includes, in plain text:
+
+- the repository and its owner, by name and by id, and whether it is public;
+- the login and id of the account that started the run;
+- the branch or tag, and the commit SHA. On a pull request, the source and target
+  branches, and a ref that holds its number;
+- the workflow's name and file, the event, and the run id and number;
+- the job's environment and your enterprise, when there is one, and any custom
+  repository properties your organisation adds to these tokens.
+
+Our service checks GitHub's signature. It uses the owner and the visibility to
+decide whether to serve the engine. It writes none of the token to its database.
+Its request log holds the time, the path, the status and the duration, with no
+headers and no body. What the web server in front of it logs, such as your
+runner's IP address, is not written down yet.
+
+#### 2. The receipt, in `investigate`, `triage` and `security` mode
+
+One `POST` to `/v1/runs`, at most once per job, after the run has a result. A scan
+that fails sends none. It has nine fields and there are no others:
 
 | Field | Value | Form |
 | --- | --- | --- |
@@ -1423,42 +1660,55 @@ fields and there are no others:
 | `orgHash` | your owner login | **HMAC-SHA256, hashed on your runner** |
 | `repoHash` | `owner/repo` | **HMAC-SHA256, hashed on your runner** |
 | `actorHash` | the login that triggered the run | **HMAC-SHA256, hashed on your runner** |
-| `outcome` | one bounded uppercase token, e.g. `REPRODUCED_AND_DIAGNOSED` | plaintext |
+| `outcome` | one bounded uppercase token. In `security` mode `SECURITY_PROVEN` or `SECURITY_NOTHING_PROVEN`, so it says whether anything was proven | plain |
 | `durationMs` | how long the run took | a number |
-| `actionVersion` | the action's own release, e.g. `v1.4.0` | plaintext |
+| `actionVersion` | the action's own release, e.g. `v0.1.31` | plain |
 | `isPrivate` | whether the repository is private | `true` / `false` |
-| `licenseKey` | the `license` input | **plaintext, over TLS, private repositories only** |
+| `licenseKey` | the `license` input | **plain, private repositories only** |
 
-`licenseKey` is the one unhashed identifier, and it is sent only when
-`isPrivate` is true and the input is non-empty -- it is omitted from the body
-entirely on every public run. It is a bearer credential for the entitlement
-check, so the server has to be able to read it.
+In the receipt, `licenseKey` is sent only when `isPrivate` is true and the input is
+not empty. The server has to read it to check it. It stores the eight-character id
+inside the key and not the key.
 
-The three hashes are computed on your own runner, with a fixed salt, before
-anything is sent. The plain names never leave the machine you already own. That
-is pseudonymisation and not anonymisation, and the metering protocol's own
-header says exactly what that is and is not worth.
+#### What the hashes are worth
+
+**Treat them as names that take one guess to check.** The key for version 1
+receipts, which is what `@v1` sends, is one fixed value. It is the same for every
+customer, and it is in the engine on your runner, so it is public. Anyone who has a
+receipt and that key can hash a name they suspect and compare. GitHub logins and
+public repository names can be tried from a list. The name of a private repository
+has to be guessed. So the hashes keep readable names out of our receipts table.
+They do not make it anonymous, to us or to anyone who gets a copy of it.
+
+The plain names do leave your runner, in the engine request above. They are not
+stored with the receipt.
 
 ### What is never sent
 
-There is no field on this endpoint that could carry any of it: your owner or
-repository **name** in the clear, any URL, the issue title or body, any comment
-or other text a human wrote, source code, diffs, patches, file names or paths,
-command lines, stdout, stderr, stack traces, branch names, commit SHAs, pull
-request numbers, email addresses, actor logins, or anything about model spend or
-token counts. Time is recorded as the server's own UTC calendar **day**, never a
-timestamp. `outcome` and `actionVersion` are additionally refused if they merely
-*look* like a commit SHA, checked on your runner and again at the server.
+Neither request has a field for source code, diffs, patches, exploit programs,
+what a finding is or where it is, package names, the issue title or body, any
+comment, command lines, stdout, stderr or stack traces, email addresses, or
+anything about model spend or token counts.
+
+The **receipt** also has no field for a name in the clear, a URL, a branch, a
+commit SHA, a pull request number or a file path. `outcome` and `actionVersion` are
+refused if they merely *look* like a commit SHA, checked on your runner and again
+at the server. A stored receipt has the server's own UTC calendar **day**, not a
+time. The engine request's token does carry the names, the branch, the commit and
+the workflow file, as listed above.
 
 ### Turning it off
 
-There is **one** switch, and it makes **no request of any kind** -- not a
+For the receipt there is **one** switch, and with it **no receipt is sent** -- not a
 shortened one, not a stripped one:
 
 ```yaml
 with:
   metering-url: ''        # in the workflow
 ```
+
+The engine request is separate. `engine-archive` removes it: see
+[Running without depending on Achilles](#running-without-depending-on-achilles).
 
 It is read before the metering client is imported and before anything is
 hashed: `run.mjs` trims the value, and an empty one returns before the `import`.
@@ -1534,10 +1784,10 @@ teams on the waitlist.
 Some things keep the name from before Achilles for compatibility: the `credda` CLI
 and issue label, the `CREDDA_*` environment variables, the
 `credda/security-fix-<class>` and `credda/fix-issue-<n>` branch names, and the
-`<!-- credda:security -->` comment marker. Security mode, the step names and the
-start-up messages say Achilles. The other modes' summaries, the pull request and
-tracker titles, the engine's own log lines and the sentences our service sends
-still say Credda. Output quoted on this page is quoted exactly as it prints.
+`<!-- credda:security -->` comment marker. On `@v1` today the step names, the job
+summaries, the start-up messages, the pull request and tracker titles and the
+engine's own log lines say Credda too. On `main`, and on `@v1` from its next move,
+security mode, the step names and the start-up messages say Achilles.
 
 ## What is in this repository
 
