@@ -1050,6 +1050,17 @@ describe('compare-with-base: the commit the engine is given', () => {
     const [args] = onPull(engineReport(MIXED), { env: { CREDDA_FIX: 'true' } }).ran;
     assert.deepEqual(args.slice(-3), ['--base', history().moved, '--fix']);
   });
+  it('git answers from the checkout alone: every question is asked with no way to a server', () => {
+    const { root } = history();
+    const bin = join(root, 'bin');
+    const seen = join(root, 'asked.txt');
+    mkdirSync(bin);
+    const real = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$GIT_ALLOW_PROTOCOL $GIT_NO_LAZY_FETCH $GIT_TERMINAL_PROMPT" >> '${seen}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    const r = onPull(unlabelled(MIXED), { workspace: history().shallow, env: { PATH: `${bin}:${process.env.PATH}` } });
+    assert.match(r.summary, /The checkout is shallow/);
+    assert.deepEqual(readFileSync(seen, 'utf8').trim().split('\n'), ['none 1 0', 'none 1 0', 'none 1 0']);
+  });
   it('a base that is not a commit id reaches neither git nor the engine', () => {
     for (const sha of ['--upload-pack=touch pwned', '$(touch pwned)', 'main', '', null, 'B'.repeat(40)]) {
       const event = join(history().root, 'odd-event.json');

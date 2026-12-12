@@ -1190,8 +1190,10 @@ function compareBase() {
     return null;
   }
   const none = (why) => ({ base: null, why });
+  // These three questions are answered from the checkout alone. Git may not go to a server for a commit it does not have.
+  const gitEnv = { ...process.env, GIT_ALLOW_PROTOCOL: 'none', GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' };
   const git = (...args) => {
-    const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-C', workspace, ...args], { encoding: 'utf8', timeout: 120_000 });
+    const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-C', workspace, ...args], { encoding: 'utf8', timeout: 120_000, env: gitEnv });
     return { ok: r.status === 0, out: String(r.stdout ?? '').trim(), said: oneLine(r.stderr || r.error?.message || 'no message').slice(0, 200) };
   };
   const commitId = (text) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(text));
