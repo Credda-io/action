@@ -1264,6 +1264,8 @@ async function security() {
         : '';
     const openPullRequest = onOff(env('CREDDA_OPEN_PULL_REQUEST', 'false'), 'open-pull-request');
     const patchDir = join(work, 'security-fixes');
+    // The whole directory is the `fix-patches` output, so a patch an earlier step left would be handed over as this run's.
+    rmSync(patchDir, { recursive: true, force: true });
     fixed = deliverSecurityFixes({
       result, outDir: out, patchDir, workspace, repository: env('GITHUB_REPOSITORY'), baseBranch, baseRefusal, openPullRequest, runUrl,
     });

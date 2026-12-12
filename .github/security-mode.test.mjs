@@ -15,7 +15,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -462,6 +462,13 @@ describe('a result left by an earlier step of the same job', () => {
     const r = runMode('security', [writeReport(CLEAN_REPORT), '']);
     assert.equal(r.status, 1, r.summary);
     assert.equal(r.outputs['security-findings'], undefined);
+  });
+  it('security with fix: fix-patches holds the patches of this run only', () => {
+    const fixes = (cls) => `const patchFile = join(opt('--out'), 'fix-${cls}.patch'); writeFileSync(patchFile, 'diff ${cls}\\n');
+      writeFileSync(join(opt('--out'), 'security.json'), JSON.stringify({ ...${JSON.stringify(CLEAN_REPORT)}, fixes: { modelBacked: true, provider: 'p', attempts: [{ status: 'FIX_PROVEN', verdict: 'FIX_PROVEN', class: '${cls}', language: 'javascript', findings: [], gates: [{ gate: 'exploit', status: 'PASS' }], patchFile }] } }));`;
+    const r = runMode('security', [fixes('CLASS_A'), fixes('CLASS_B')], { CREDDA_FIX: 'true' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readdirSync(r.outputs['fix-patches']), ['fix-CLASS_B.md', 'fix-CLASS_B.patch']);
   });
   it('sweep: the candidates of an earlier step are not investigated as this run\'s', () => {
     const r = runMode('sweep', ["if (args[0] === 'discover') writeFileSync(join(opt('--out'), '01-old.md'), 'c');", '']);
