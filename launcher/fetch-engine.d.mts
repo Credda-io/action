@@ -9,7 +9,7 @@ export const DEFAULT_ENGINE_URL: string;
 /** Verifies an archive against `lock` and writes it, or writes nothing at all. Returns the directory. */
 export function materialise(archive: Uint8Array, lock: Lockfile, targetDir: string): string;
 
-export function mintIdToken(env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch): Promise<string>;
+export function mintIdToken(env?: NodeJS.ProcessEnv, fetchImpl?: typeof fetch, sleep?: (ms: number) => Promise<void>): Promise<string>;
 
 export function download(options: {
   endpoint: string;
