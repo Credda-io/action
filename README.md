@@ -353,6 +353,10 @@ engine wrote nothing for is left out.
 
 - *Clean* means the probe ran against code it could drive and no exploit
   succeeded.
+  For slow regular expressions, *clean* also depends on your runner. Today the
+  check compares the time a pattern takes with a fixed limit, so a faster machine
+  can call a slow pattern clean. We have seen one engine claim a pattern on one
+  machine and call it clean on another.
 - *Abstained* means the probe had nothing it could drive or measure, so it says
   nothing about that class.
 - *Timed out*, *crashed* and *not run* also say nothing about that class. A
