@@ -28,10 +28,10 @@
 // WHAT IT CANNOT TELL APART. Findings that agree on all of the above share one
 // identity, and the count is shown ("2 findings here") in the comment and in the
 // issue. Across two runs, with one finding in each, these read as one finding:
-//   * a class whose sentence names no export. Archive traversal is one: the
-//     engine's whole sentence for adm-zip is "Extracting an archive into a
-//     directory wrote file(s) OUTSIDE it". If one extractor is fixed and another
-//     is not, the next report reads the same;
+//   * a class whose sentence names no export. Archive traversal is one: for
+//     adm-zip the engine says that extracting an archive wrote files outside the
+//     directory, and not through which function. If one extractor is fixed and
+//     another is not, the next report reads the same;
 //   * one export reached by two call shapes, such as fn(payload) and
 //     fn({}, payload);
 //   * two flaws of one class in one file when the sentence carries no pattern.
@@ -42,8 +42,9 @@
 //
 // READING A SENTENCE IS A STOPGAP, as findings.mjs says of its own. The engine
 // knows the export and the way in and writes them only as words in `sentence`.
-// Two fields in security.json would replace `sentenceFacts`. Until then the tests
-// pin the sentences of real reports, so a new wording fails there.
+// Two fields in security.json would replace `sentenceFacts`. Until then
+// .github/pr-comment.test.mjs pins the sentences of real reports and the engine
+// version they came from, so an engine bump fails there, not silently.
 
 import { createHash } from 'node:crypto';
 

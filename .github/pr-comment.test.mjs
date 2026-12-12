@@ -411,6 +411,13 @@ describe('one identity: what changes it and what does not', () => {
     assert.deepEqual([regexes.package, regexes.place, regexes.pattern], ['packages-internal/markdown', 'file packages-internal/markdown/prepareMarkdown.mjs', '/(.*)\\/(.*)\\.md/']);
   });
 
+  it('the sentences it reads were written by the engine this action runs', () => {
+    // On an engine bump: run the new engine on these packages, check that the export and the way in are still read, then
+    // replace the three reports. A new wording would give every finding a new identity, and a second issue.
+    const { version } = JSON.parse(readFileSync(join(ROOT, 'engine.lock.json'), 'utf8'));
+    for (const name of ['flat', 'minimist', 'adm-zip']) assert.equal(`v${fixture(`finding-identity/${name}.json`).engineVersion}`, version);
+  });
+
   it('cannot name an export for archive traversal, so it claims none', () => {
     const r = fixture('finding-identity/adm-zip.json');
     assert.deepEqual(findingFacts(r.findings[0], r), { class: 'ARCHIVE_TRAVERSAL', language: 'js', package: '', place: '', name: '', way: '', pattern: '' });
