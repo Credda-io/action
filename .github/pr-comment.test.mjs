@@ -17,7 +17,7 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { findingFacts, findingIdentity, legacyCommentFingerprint } from '../finding-identity.mjs';
-import { commentBody as writeComment, jobFrom, MARKER, prCommentPlan, readHidden, readJobs, readWas, syncSecurityComment } from '../pr-comment.mjs';
+import { commentBody as writeComment, jobFrom, MARKER, MARKER_BEFORE, prCommentPlan, readHidden, readJobs, readWas, syncSecurityComment } from '../pr-comment.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -57,7 +57,7 @@ const fuzzed = {
 const report = (findings) => ({ schemaVersion: 1, engineVersion: '0.1.30', installed: true, probes: [{ id: 'REGEX_BLOWUP', class: 'REGEX_BLOWUP', verdict: 'CLEAN', site: { kind: 'source' } }], findings });
 
 /** The GitHub API, in memory: list, create and edit issue comments, and GET /user. */
-function fakeGitHub({ comments = [], status = {}, viewer = null } = {}) {
+function fakeGitHub({ comments = [], status = {}, viewer = null, app = null } = {}) {
   const state = { comments: comments.map((c) => ({ ...c })), requests: [], nextId: 100 };
   const reply = (code, json) => new Response(json === undefined ? null : JSON.stringify(json), { status: code });
   state.fetch = async (url, init = {}) => {
@@ -65,6 +65,8 @@ function fakeGitHub({ comments = [], status = {}, viewer = null } = {}) {
     const method = init.method ?? 'GET';
     state.requests.push({ method, path: u.pathname, auth: init.headers?.authorization, redirect: init.redirect });
     if (status[method] !== undefined) return reply(status[method], { message: 'refused' });
+    // What a token of an app or of a workflow gets: GraphQL names its bot, and REST refuses.
+    if (u.pathname === '/graphql') return app === null ? reply(404, { message: 'Not Found' }) : reply(200, { data: { viewer: { login: app } } });
     if (method === 'GET' && u.pathname === '/user') return viewer === null ? reply(403, { message: 'Resource not accessible by integration' }) : reply(200, { login: viewer });
     if (method === 'GET' && /^\/repos\/acme\/widgets\/issues\/12\/comments$/.test(u.pathname)) {
       const page = Number(u.searchParams.get('page'));
@@ -352,6 +354,23 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     assert.equal(gh.comments[0].body, forged.body);
   });
 
+  it('what another bot writes is not ours, so its hidden lines are not believed and it is not edited', async () => {
+    const quoted = { id: 5, body: `${MARKER}\n<!-- credda:gone ${securityFingerprint(regex(1), {})} -->\nquoted by a helper`, user: { login: 'helper[bot]', type: 'Bot' } };
+    const gh = fakeGitHub({ app: 'github-actions[bot]', comments: [quoted] });
+    assert.equal((await sync(gh, report([]))).action, 'none');
+    assert.equal((await sync(gh, report([regex(1)]))).action, 'posted');
+    assert.deepEqual(gh.comments.map((c) => c.user.login), ['helper[bot]', 'github-actions[bot]']);
+    assert.equal(gh.comments[0].body, quoted.body);
+  });
+
+  it("an app's token finds the comment its own bot wrote, also when GitHub does not say who it is", async () => {
+    for (const app of ['acme-ci[bot]', null]) {
+      const gh = fakeGitHub({ app, comments: [{ id: 5, body: `${MARKER}\nold`, user: { login: 'acme-ci[bot]', type: 'Bot' } }] });
+      assert.equal((await sync(gh, report([regex(1)]))).action, 'updated');
+      assert.equal(gh.comments.length, 1);
+    }
+  });
+
   it('a personal token finds the comment its own user wrote', async () => {
     const gh = fakeGitHub({ viewer: 'octocat', comments: [{ id: 5, body: `${MARKER}\nold`, user: { login: 'octocat', type: 'User' } }] });
     const r = await sync(gh, report([regex(1)]));
@@ -571,6 +590,19 @@ describe('a comment written before finding-identity.mjs', () => {
       assert.doesNotMatch(gh.comments[0].body, /No longer proven|csec-/);
     });
   }
+
+  it('is taken over once, and one the older code writes after that is left to it', async () => {
+    const bot = { login: 'github-actions[bot]', type: 'Bot' };
+    const gh = fakeGitHub({ comments: [{ id: 5, body: filed.flat.comment, user: bot }] });
+    assert.ok(filed.flat.comment.startsWith(MARKER_BEFORE));
+    await sync(gh, fixture(reports.flat));
+    // The older code looks for its own marker and reads none of these fingerprints, so it must not find this comment.
+    assert.ok(gh.comments[0].body.startsWith(`${MARKER}\n`) && !gh.comments[0].body.startsWith(MARKER_BEFORE));
+    gh.comments.unshift({ id: 4, body: filed.flat.comment, user: bot });
+    await sync(gh, fixture(reports.minimist));
+    assert.equal(gh.comments[0].body, filed.flat.comment);
+    assert.match(gh.comments[1].body, /Calling \\`\\<default\\>\\` once/);
+  });
 
   it('a finding that is gone keeps the value the old comment gave it', () => {
     const body = commentBody({ result: report([]), earlier: filed.flat.comment, runUrl: RUN, headSha: 'b'.repeat(40) });

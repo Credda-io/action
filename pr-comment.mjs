@@ -7,8 +7,8 @@
 //   * Never on a fork's pull request. GitHub gives that job a read-only token,
 //     so a post would fail; the run says why and makes no request.
 //   * One comment per pull request, found by MARKER on its first line and
-//     written by a bot (or by the token's own user, for a personal token). A
-//     person who pastes the marker into their own comment does not make it ours.
+//     written by github-actions or by this token's own user or app. What another
+//     person or bot writes is not ours, whatever its first line says.
 //   * Only PROVEN findings are listed. A clean run with no earlier comment
 //     posts nothing. A clean run with an earlier comment edits it to say the
 //     earlier findings no longer prove.
@@ -34,8 +34,15 @@ import { createHash } from 'node:crypto';
 import { aboutAnother, findingFacts, groupByIdentity, IDENTITY, legacyCommentFingerprint, sharedText } from './finding-identity.mjs';
 import { codeSpan, engineVersionText, findingPackage, nothingProvenText, oneLine, packageWords, partialReach, plain, reachWarning, securityClaims, siteText } from './findings.mjs';
 
-/** The hidden first line that names Credda's comment. */
-export const MARKER = '<!-- credda:security -->';
+/**
+ * The hidden first line that names the Achilles comment. It is not the one this
+ * action wrote before finding-identity.mjs: that code can read none of the
+ * fingerprints below, and would write over this comment to say that they no longer
+ * prove. A workflow that still runs it keeps a comment of its own.
+ */
+export const MARKER = '<!-- achilles:security -->';
+/** The first line it wrote then. Such a comment is taken over, unless there is already one with MARKER. */
+export const MARKER_BEFORE = '<!-- credda:security -->';
 
 const TIMEOUT_MS = 10_000;
 /** How long to wait, at least, before looking again for what another job wrote at the same moment. */
@@ -476,29 +483,52 @@ function refused(what, r) {
   return `${lead}: GitHub answered ${r.status}.${why} This run is unaffected.`;
 }
 
+/** The bot every workflow's own GITHUB_TOKEN writes as. */
+const ACTIONS_BOT = 'github-actions[bot]';
+
+/** Who this token writes as, or null when GitHub does not say. GraphQL answers for an app's token too, and REST only for a person's. */
+async function whoAmI(fetch, api, opts) {
+  const asked = await call(fetch, `${api.replace(/\/v3$/, '')}/graphql`, { ...opts, method: 'POST', body: { query: '{ viewer { login } }' } });
+  if (typeof asked.json?.data?.viewer?.login === 'string') return asked.json.data.viewer.login;
+  const me = await call(fetch, `${api}/user`, opts);
+  return me.status === 200 && typeof me.json?.login === 'string' ? me.json.login : null;
+}
+
 /**
- * The oldest Achilles comment on the pull request: the marker on its first line,
- * written by a bot or by this token's own user. The token's user is asked for only
- * when a marker comment by a person exists; GITHUB_TOKEN cannot answer it, and need
- * not. Returns `{ comment }` (null when there is none) or `{ failed }`, a line.
+ * Whether the comment is this token's own, so that its hidden lines can be believed.
+ * GitHub is asked only when the writer is not github-actions. When it does not
+ * say, a bot's comment is taken as ours: another one would be posted on every run.
+ */
+async function isOurs(comment, viewer, ask) {
+  const login = String(comment.user?.login ?? '');
+  const bot = comment.user?.type === 'Bot';
+  if (bot && login === ACTIONS_BOT) return true;
+  if (viewer.login === undefined) viewer.login = await ask();
+  if (viewer.login === null) return bot;
+  return bot ? login.replace(/\[bot\]$/, '') === viewer.login.replace(/\[bot\]$/, '') : login === viewer.login;
+}
+
+/**
+ * The oldest Achilles comment on the pull request: MARKER on its first line, and
+ * written by us. When there is none, the oldest that begins with MARKER_BEFORE.
+ * Returns `{ comment }` (null when there is none) or `{ failed }`, a line.
  */
 async function findComment(fetch, api, where, opts, viewer) {
+  let before = null;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const r = await call(fetch, `${api}/repos/${where}/comments?per_page=100&page=${page}`, opts);
     if (r.status !== 200 || !Array.isArray(r.json)) return { failed: refused('read', r), answer: r };
     for (const c of r.json) {
-      if (typeof c?.body !== 'string' || !c.body.startsWith(MARKER) || !Number.isInteger(c?.id)) continue;
-      if (c.user?.type !== 'Bot') {
-        if (viewer.login === undefined) {
-          const me = await call(fetch, `${api}/user`, opts);
-          viewer.login = me.status === 200 && typeof me.json?.login === 'string' ? me.json.login : null;
-        }
-        if (viewer.login === null || c.user?.login !== viewer.login) continue;
-      }
-      return { comment: c };
+      if (typeof c?.body !== 'string' || !Number.isInteger(c?.id)) continue;
+      const now = c.body.startsWith(MARKER);
+      if (!now && (before !== null || !c.body.startsWith(MARKER_BEFORE))) continue;
+      if (!(await isOurs(c, viewer, () => whoAmI(fetch, api, opts)))) continue;
+      if (now) return { comment: c };
+      before = c;
     }
-    if (r.json.length < 100) return { comment: null };
+    if (r.json.length < 100) return { comment: before };
   }
+  if (before !== null) return { comment: before };
   // Posting without knowing would add one more comment on every run.
   return { failed: `No comment was posted: this pull request has ${MAX_PAGES * 100} comments or more, and the Achilles comment is not among the first ${MAX_PAGES * 100}. The findings are on the job summary.` };
 }
