@@ -293,7 +293,7 @@ export function securityClaims(result) {
 /** What no run of this engine can report as proven. The witness in engine v0.1.31 does not cover it. Update it with the engine. */
 export const CANNOT_PROVE =
   'slow regular expressions, credentials sent across a redirect, signature and certificate-chain verification bypass, ' +
-  'server-side request forgery, reflected cross-site scripting, path traversal that only reads, fuzzer hits, and every class in Python';
+  'server-side request forgery, reflected cross-site scripting, path traversal that only reads, anything reached through an MCP tool, fuzzer hits, and every class in Python';
 
 /**
  * The job summary's claims: a count per class of what was claimed and what was
