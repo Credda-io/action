@@ -168,7 +168,7 @@ run. The witness does not cover every class yet, so coverage has two parts
 | | Classes | Languages |
 | --- | --- | --- |
 | **Can be reported as proven** | prototype pollution; path traversal that writes a file; archive traversal; injection to execution (with `extra-probes: injection`) | JavaScript, TypeScript |
-| **Checked, reported only as claims** | regular expressions that take super-linear time; credentials sent across a redirect; signature or certificate-chain verification bypass; path traversal that only reads; server-side request forgery and reflected cross-site scripting (with `extra-probes`); every hit of the fuzzer | JavaScript, TypeScript |
+| **Checked, reported only as claims** | regular expressions that take super-linear time; credentials sent across a redirect; signature or certificate-chain verification bypass; path traversal that only reads; server-side request forgery and reflected cross-site scripting (with `extra-probes`); any hit made through an MCP tool; every hit of the fuzzer | JavaScript, TypeScript |
 | **Checked, reported only as claims** | every class | Python |
 
 **A claim is not a finding.** The probe says it succeeded, and nothing
