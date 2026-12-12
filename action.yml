@@ -262,7 +262,9 @@ inputs:
     # because the findings are already on the job summary.
     description: >-
       In security mode, upload proven findings to GitHub code scanning as SARIF.
-      'false' keeps them on the job summary only. Ignored by the other modes.
+      'false' keeps them on the job summary only. A run that could not exercise
+      the code uploads nothing, so GitHub does not mark earlier alerts as fixed.
+      Ignored by the other modes.
     default: "true"
   fix:
     # Security mode only, and off by default. Passes --fix to `credda security`:
@@ -571,7 +573,7 @@ inputs:
     # comment that does not exist, and the thing that would have to be invented
     # to give it one is the generic disclaimer this whole product refuses to
     # post.
-    description: "'true' to comment when something was established, 'always' to comment regardless, 'false' never."
+    description: "'true' to comment when something was established, 'always' to comment regardless, 'false' never. Any other value posts nothing, with a warning."
     default: 'true'
   open-pull-request:
     # OFF BY DEFAULT, AND THAT IS NOT A TUNING CHOICE.
@@ -787,7 +789,7 @@ outputs:
     description: Investigate mode only. Terminal outcome, e.g. REPRODUCED_AND_DIAGNOSED or NO_RUNNABLE_CHECK.
     value: ${{ steps.credda.outputs.outcome }}
   should-post:
-    description: Whether the report comment was posted on the issue. One predicate, computed in run.mjs. Always false in discover, sweep and security; security mode's pr-comment does not use it.
+    description: Whether this run posts the report comment on the issue. One predicate, computed in run.mjs before the post; if GitHub refuses the post, the job is red. Always false in discover, sweep and security; security mode's pr-comment does not use it.
     value: ${{ steps.credda.outputs.should-post }}
   established:
     description: >-
