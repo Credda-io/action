@@ -1934,10 +1934,10 @@ test/fake-fetch.mjs        loaded only by that test with `--import`: sends each
 .github/fixtures/security-fix/  those engine outputs, and where they came from
 .github/fixtures/security-reach/  real engine outputs for that test, and where they
                            came from
-.github/fixtures/security-workspace/  real workspace reports the engine wrote on
-                           three public monorepos, and where they came from
-.github/fixtures/finding-identity/  real engine reports for the fingerprint tests,
-                           and the comments and issues filed before it
+.github/fixtures/security-workspace/  made-up workspace reports in the engine's
+                           shape, and how they were built
+.github/fixtures/finding-identity/  engine reports on three published flaws for the
+                           fingerprint tests, and the comments and issues filed before it
 .github/ISSUE_TEMPLATE/    the two reports worth having: an install that failed,
                            and a run whose report was wrong
 .github/CODEOWNERS         who reviews: the engineering owners

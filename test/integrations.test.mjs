@@ -431,8 +431,8 @@ describe('de-duplication', () => {
 /* ------------------------------- one identity ------------------------------- */
 
 const fixtures = join(root, '.github', 'fixtures');
-const realReports = { 'material-ui': 'security-workspace/material-ui.json', flat: 'finding-identity/flat.json', minimist: 'finding-identity/minimist.json', 'adm-zip': 'finding-identity/adm-zip.json' };
-const realReport = (name) => JSON.parse(readFileSync(join(fixtures, realReports[name]), 'utf8'));
+const storedReports = { workspace: 'security-workspace/workspace-findings.json', flat: 'finding-identity/flat.json', minimist: 'finding-identity/minimist.json', 'adm-zip': 'finding-identity/adm-zip.json' };
+const storedReport = (name) => JSON.parse(readFileSync(join(fixtures, storedReports[name]), 'utf8'));
 /** readFindings over a report held in memory. */
 const provenOf = (result) => {
   const path = join(mkdtempSync(join(tmpdir(), 'credda-id-')), 'security.json');
@@ -479,10 +479,10 @@ async function trackers() {
 }
 
 describe('one identity in the comment, Linear and Jira', () => {
-  for (const name of Object.keys(realReports)) {
+  for (const name of Object.keys(storedReports)) {
     it(`${name}: the three carry the same value`, async () => {
       const { lin, jira, run } = await trackers();
-      const result = realReport(name);
+      const result = storedReport(name);
       await run(result);
       const { proven } = readHidden(commentBody({ result, earlier: null, runUrl: RUN, headSha: '', repository: REPO }));
       assert.equal(proven.length, result.findings.length);
@@ -493,8 +493,8 @@ describe('one identity in the comment, Linear and Jira', () => {
 
   it('a moved line files nothing new', async () => {
     const { lin, jira, run } = await trackers();
-    assert.equal((await run(realReport('material-ui'))).created, 2);
-    const r = await run(moved(realReport('material-ui')));
+    assert.equal((await run(storedReport('workspace'))).created, 2);
+    const r = await run(moved(storedReport('workspace')));
     assert.deepEqual([r.created, r.skipped], [0, 2]);
     assert.deepEqual([lin.issues.length, jira.issues.length], [2, 2]);
   });
@@ -572,11 +572,11 @@ describe('issues filed before finding-identity.mjs', () => {
     return t;
   };
 
-  for (const name of Object.keys(realReports)) {
+  for (const name of Object.keys(storedReports)) {
     it(`${name}: the next run files nothing twice, also when the line moved in between`, async () => {
       const t = await holding(name);
       const n = filed[name].linear.length;
-      for (const result of [realReport(name), moved(realReport(name)), moved(realReport(name), 300)]) {
+      for (const result of [storedReport(name), moved(storedReport(name)), moved(storedReport(name), 300)]) {
         const r = await t.run(result);
         assert.deepEqual([r.created, r.skipped], [0, n], r.line);
       }
@@ -585,11 +585,11 @@ describe('issues filed before finding-identity.mjs', () => {
 
   it('an old issue about one export does not hide another export with the same old value', async () => {
     const t = await holding('flat');
-    const other = realReport('flat');
+    const other = storedReport('flat');
     other.findings[0].sentence = other.findings[0].sentence.replaceAll('unflatten', 'merge');
     assert.equal((await t.run(other)).created, 1);
     assert.equal((await t.run(other)).created, 0);
-    assert.equal((await t.run(realReport('flat'))).created, 0, 'the old one is still found');
+    assert.equal((await t.run(storedReport('flat'))).created, 0, 'the old one is still found');
   });
 
   it('two old issues in one file each stand for their own pattern after both moved, and a third is filed', async () => {
@@ -630,7 +630,7 @@ describe('issues filed before finding-identity.mjs', () => {
   it('a closed one does not stand for a finding that came back', async () => {
     const t = await holding('flat');
     for (const i of [...t.lin.issues, ...t.jira.issues]) i.closed = true;
-    assert.equal((await t.run(realReport('flat'))).created, 1);
+    assert.equal((await t.run(storedReport('flat'))).created, 1);
   });
 });
 
@@ -1165,9 +1165,9 @@ describe('the ticket fingerprint', () => {
   // searching for this exact value. Change it, or what is hashed, and every open finding gets a second ticket on the
   // next run unless the older values are still looked for. These two are pinned so a change cannot pass unseen.
   it('keeps its value from one release to the next', () => {
-    const [flat] = provenOf(realReport('flat'));
+    const [flat] = provenOf(storedReport('flat'));
     assert.equal(fingerprint('acme/widgets', flat), 'creddafp23ed2c4aded81eb96031');
-    assert.equal(fingerprint('acme/widgets', provenOf(realReport('material-ui'))[0]), 'creddafp1be35c1b0fa554207ebb');
+    assert.equal(fingerprint('acme/widgets', provenOf(storedReport('workspace'))[0]), 'creddafpb771ccc5b9442f671b30');
   });
 
   it('starts with creddafp, the prefix every ticket already filed carries', () => {

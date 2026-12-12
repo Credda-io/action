@@ -446,7 +446,7 @@ describe('text in the comment', () => {
 
 /* ------------------------------- one identity ------------------------------- */
 
-/** A regular expression finding in the engine's own words, with its pattern, as material-ui.json has two. */
+/** A regular expression finding in the engine's own words, with its pattern, as workspace-findings.json has two. */
 const pattern = (line, source, ms = 1960) => ({
   ...regex(line),
   sentence: `Error: This pattern's cost explodes with the length of its input. At 2000 characters it took ${ms}ms. The input is "/" repeated, then "!". Pattern: /${source}/`,
@@ -471,8 +471,8 @@ const first = (findings, earlier = null, sha = SHA) => commentBody({ result: rep
 describe('one identity: what changes it and what does not', () => {
   const id = (f) => securityFingerprint(f, report([]));
 
-  it('survives a moved line and new timings, on the two findings of a real report', () => {
-    const r = fixture('security-workspace/material-ui.json');
+  it('survives a moved line and new timings, on the two findings of one report', () => {
+    const r = fixture('security-workspace/workspace-findings.json');
     const later = structuredClone(r);
     for (const f of later.findings) {
       f.id = f.id.replace(/:\d+$/, ':999');
@@ -501,7 +501,7 @@ describe('one identity: what changes it and what does not', () => {
     assert.equal(id(injected('argument #0, command')), id({ ...injected('argument #0, command'), sentence: injected('argument #0, command').sentence.replace('form 2', 'form 5') }));
   });
 
-  it('reads the export from each real report that names one', () => {
+  it('reads the export from each report that names one', () => {
     const facts = (path, i = 0) => {
       const r = fixture(path);
       return findingFacts(r.findings[i], r);
@@ -509,8 +509,8 @@ describe('one identity: what changes it and what does not', () => {
     assert.deepEqual(facts('finding-identity/flat.json'), { class: 'PROTOTYPE_POLLUTION', language: 'js', package: '', place: '', name: 'unflatten', way: '__proto__', pattern: '' });
     assert.deepEqual([facts('finding-identity/minimist.json').name, facts('finding-identity/minimist.json').way], ['<default>', 'constructor.prototype']);
     assert.deepEqual([facts('security-reach/ts-xss.json').name, facts('security-reach/ts-xss.json').way], ['renderSearchPage', 'argument #0']);
-    const regexes = facts('security-workspace/material-ui.json');
-    assert.deepEqual([regexes.package, regexes.place, regexes.pattern], ['packages-internal/markdown', 'file packages-internal/markdown/prepareMarkdown.mjs', '/(.*)\\/(.*)\\.md/']);
+    const regexes = facts('security-workspace/workspace-findings.json');
+    assert.deepEqual([regexes.package, regexes.place, regexes.pattern], ['tools/catalog', 'file tools/catalog/readCatalog.mjs', '/(a+)+\\/a\\.b$/']);
   });
 
   it('the sentences it reads were written by the engine this action runs', () => {
@@ -590,7 +590,7 @@ describe('findings the report does not tell apart', () => {
 
 describe('a comment written before finding-identity.mjs', () => {
   const { filed } = fixture('finding-identity/filed-before.json');
-  const reports = { 'material-ui': 'security-workspace/material-ui.json', flat: 'finding-identity/flat.json', minimist: 'finding-identity/minimist.json', 'adm-zip': 'finding-identity/adm-zip.json' };
+  const reports = { workspace: 'security-workspace/workspace-findings.json', flat: 'finding-identity/flat.json', minimist: 'finding-identity/minimist.json', 'adm-zip': 'finding-identity/adm-zip.json' };
 
   for (const [name, path] of Object.entries(reports)) {
     it(`${name}: the next run edits it and calls nothing gone`, async () => {

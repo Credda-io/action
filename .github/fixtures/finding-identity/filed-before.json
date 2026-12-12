@@ -2,24 +2,24 @@
   "writtenBy": "05aff7ee",
   "repository": "acme/widgets",
   "filed": {
-    "material-ui": {
-      "comment": "<!-- credda:security -->\n<!-- credda:proven csec-5e37a24953f47b4e csec-18af9980f9e5de07 -->\n<!-- credda:gone -->\n<!-- credda:was csec-5e37a24953f47b4e REGEX_BLOWUP aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->\n<!-- credda:was csec-18af9980f9e5de07 REGEX_BLOWUP aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->\n\n### Achilles security: 2 proven findings\n\nEach finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.\n\n- **REGEX_BLOWUP** (CWE-1333) at `packages-internal/markdown/prepareMarkdown.mjs:264` in package `packages-internal/markdown`\n  Fingerprint `csec-5e37a24953f47b4e`.\n  This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 1960ms and at 4000 it took 12603ms of CPU time\\, 6\\.2x for twice the input\\, which is worse than quadratic\\. The input is \\\"\\/\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\(\\.\\*\\)\\\\\\/\\(\\.\\*\\)\\\\\\.md\\/\n\n- **REGEX_BLOWUP** (CWE-1333) at `packages-internal/core-docs/src/Demo/Demo.tsx:45` in package `packages-internal/core-docs`\n  Fingerprint `csec-18af9980f9e5de07`.\n  This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 2092ms and at 4000 it took 10615ms of CPU time\\, 5\\.6x for twice the input\\, which is worse than quadratic\\. The input begins \\\"\\.a\\.\\\"\\, read off the pattern\\. The input is \\\"a\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\(\\.\\+\\?\\)\\(\\\\w\\+\\)\\\\\\.\\\\w\\+\\$\\$\\/\n\nThe full report is on the job summary of [this run](https://github.com/acme/widgets/actions/runs/42). The pull request's head was `aaaaaaa` when this run started. Achilles edits this comment in place on each run.\n",
+    "workspace": {
+      "comment": "<!-- credda:security -->\n<!-- credda:proven csec-b557c932255518a5 csec-9b3a2999629bfcc3 -->\n<!-- credda:gone -->\n<!-- credda:was csec-b557c932255518a5 REGEX_BLOWUP aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->\n<!-- credda:was csec-9b3a2999629bfcc3 REGEX_BLOWUP aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -->\n\n### Achilles security: 2 proven findings\n\nEach finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.\n\n- **REGEX_BLOWUP** (CWE-1333) at `tools/catalog/readCatalog.mjs:120` in package `tools/catalog`\n  Fingerprint `csec-b557c932255518a5`.\n  This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 1234ms and at 4000 it took 9876ms of CPU time\\, 8\\.0x for twice the input\\, which is worse than quadratic\\. The input is \\\"a\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\(a\\+\\)\\+\\\\\\/a\\\\\\.b\\$\\/\n\n- **REGEX_BLOWUP** (CWE-1333) at `tools/guide/src/Tour/Tour.tsx:88` in package `tools/guide`\n  Fingerprint `csec-9b3a2999629bfcc3`.\n  This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 1500ms and at 4000 it took 11400ms of CPU time\\, 7\\.6x for twice the input\\, which is worse than quadratic\\. The input is \\\"b\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\^\\(\\\\w\\+\\\\s\\?\\)\\*\\$\\/\n\nThe full report is on the job summary of [this run](https://github.com/acme/widgets/actions/runs/42). The pull request's head was `aaaaaaa` when this run started. Achilles edits this comment in place on each run.\n",
       "linear": [
         {
-          "title": "Achilles: REGEX_BLOWUP at packages-internal/markdown/prepareMarkdown.mjs:264 in package packages-internal/markdown",
-          "description": "Error\\: This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 1960ms and at 4000 it took 12603ms of CPU time\\, 6\\.2x for twice the input\\, which is worse than quadratic\\. The input is \\\"\\/\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\(\\.\\*\\)\\\\\\/\\(\\.\\*\\)\\\\\\.md\\/\n\nCWE: CWE\\-1333\nSite: at packages\\-internal\\/markdown\\/prepareMarkdown\\.mjs\\:264\nPackage: packages\\-internal\\/markdown\nAchilles finding id: packages\\-internal\\/markdown\\/REGEX\\_BLOWUP\\@prepareMarkdown\\.mjs\\:264\nAchilles fingerprint: creddafp93898da38519450359ba\n\nThe exploit program that proved it:\n\n```js\n[the exploit program, 2532 characters, removed from this fixture]\n```\n\nRun: https://github.com/acme/widgets/actions/runs/42"
+          "title": "Achilles: REGEX_BLOWUP at tools/catalog/readCatalog.mjs:120 in package tools/catalog",
+          "description": "Error\\: This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 1234ms and at 4000 it took 9876ms of CPU time\\, 8\\.0x for twice the input\\, which is worse than quadratic\\. The input is \\\"a\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\(a\\+\\)\\+\\\\\\/a\\\\\\.b\\$\\/\n\nCWE: CWE\\-1333\nSite: at tools\\/catalog\\/readCatalog\\.mjs\\:120\nPackage: tools\\/catalog\nAchilles finding id: tools\\/catalog\\/REGEX\\_BLOWUP\\@readCatalog\\.mjs\\:120\nAchilles fingerprint: creddafpdcff8f0bb27b13803ff6\n\nThe exploit program that proved it:\n\n```js\n[the exploit program, removed from this fixture]\n```\n\nRun: https://github.com/acme/widgets/actions/runs/42"
         },
         {
-          "title": "Achilles: REGEX_BLOWUP at packages-internal/core-docs/src/Demo/Demo.tsx:45 in package packages-internal/core-docs",
-          "description": "Error\\: This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 2092ms and at 4000 it took 10615ms of CPU time\\, 5\\.6x for twice the input\\, which is worse than quadratic\\. The input begins \\\"\\.a\\.\\\"\\, read off the pattern\\. The input is \\\"a\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\(\\.\\+\\?\\)\\(\\\\w\\+\\)\\\\\\.\\\\w\\+\\$\\$\\/\n\nCWE: CWE\\-1333\nSite: at packages\\-internal\\/core\\-docs\\/src\\/Demo\\/Demo\\.tsx\\:45\nPackage: packages\\-internal\\/core\\-docs\nAchilles finding id: packages\\-internal\\/core\\-docs\\/REGEX\\_BLOWUP\\@src\\/Demo\\/Demo\\.tsx\\:45\nAchilles fingerprint: creddafpa08a00f44ebf1100fb1d\n\nThe exploit program that proved it:\n\n```js\n[the exploit program, 2572 characters, removed from this fixture]\n```\n\nRun: https://github.com/acme/widgets/actions/runs/42"
+          "title": "Achilles: REGEX_BLOWUP at tools/guide/src/Tour/Tour.tsx:88 in package tools/guide",
+          "description": "Error\\: This pattern\\'s cost explodes with the length of its input\\. At 2000 characters it took 1500ms and at 4000 it took 11400ms of CPU time\\, 7\\.6x for twice the input\\, which is worse than quadratic\\. The input is \\\"b\\\" repeated\\, then \\\"\\!\\\"\\. Pattern\\: \\/\\^\\(\\\\w\\+\\\\s\\?\\)\\*\\$\\/\n\nCWE: CWE\\-1333\nSite: at tools\\/guide\\/src\\/Tour\\/Tour\\.tsx\\:88\nPackage: tools\\/guide\nAchilles finding id: tools\\/guide\\/REGEX\\_BLOWUP\\@src\\/Tour\\/Tour\\.tsx\\:88\nAchilles fingerprint: creddafp9aa51d8ca91c423f3dfe\n\nThe exploit program that proved it:\n\n```js\n[the exploit program, removed from this fixture]\n```\n\nRun: https://github.com/acme/widgets/actions/runs/42"
         }
       ],
       "jira": [
         {
-          "summary": "Achilles: REGEX_BLOWUP at packages-internal/markdown/prepareMarkdown.mjs:264 in package packages-internal/markdown",
+          "summary": "Achilles: REGEX_BLOWUP at tools/catalog/readCatalog.mjs:120 in package tools/catalog",
           "labels": [
             "credda",
-            "creddafp93898da38519450359ba"
+            "creddafpdcff8f0bb27b13803ff6"
           ],
           "description": {
             "type": "doc",
@@ -30,7 +30,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Error: This pattern's cost explodes with the length of its input. At 2000 characters it took 1960ms and at 4000 it took 12603ms of CPU time, 6.2x for twice the input, which is worse than quadratic. The input is \"/\" repeated, then \"!\". Pattern: /(.*)\\/(.*)\\.md/"
+                    "text": "Error: This pattern's cost explodes with the length of its input. At 2000 characters it took 1234ms and at 4000 it took 9876ms of CPU time, 8.0x for twice the input, which is worse than quadratic. The input is \"a\" repeated, then \"!\". Pattern: /(a+)+\\/a\\.b$/"
                   }
                 ]
               },
@@ -48,7 +48,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Site: at packages-internal/markdown/prepareMarkdown.mjs:264"
+                    "text": "Site: at tools/catalog/readCatalog.mjs:120"
                   }
                 ]
               },
@@ -57,7 +57,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Package: packages-internal/markdown"
+                    "text": "Package: tools/catalog"
                   }
                 ]
               },
@@ -66,7 +66,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Achilles finding id: packages-internal/markdown/REGEX_BLOWUP@prepareMarkdown.mjs:264"
+                    "text": "Achilles finding id: tools/catalog/REGEX_BLOWUP@readCatalog.mjs:120"
                   }
                 ]
               },
@@ -75,7 +75,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Achilles fingerprint: creddafp93898da38519450359ba"
+                    "text": "Achilles fingerprint: creddafpdcff8f0bb27b13803ff6"
                   }
                 ]
               },
@@ -96,7 +96,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "[the exploit program, 2532 characters, removed from this fixture]"
+                    "text": "[the exploit program, removed from this fixture]"
                   }
                 ]
               },
@@ -125,10 +125,10 @@
           }
         },
         {
-          "summary": "Achilles: REGEX_BLOWUP at packages-internal/core-docs/src/Demo/Demo.tsx:45 in package packages-internal/core-docs",
+          "summary": "Achilles: REGEX_BLOWUP at tools/guide/src/Tour/Tour.tsx:88 in package tools/guide",
           "labels": [
             "credda",
-            "creddafpa08a00f44ebf1100fb1d"
+            "creddafp9aa51d8ca91c423f3dfe"
           ],
           "description": {
             "type": "doc",
@@ -139,7 +139,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Error: This pattern's cost explodes with the length of its input. At 2000 characters it took 2092ms and at 4000 it took 10615ms of CPU time, 5.6x for twice the input, which is worse than quadratic. The input begins \".a.\", read off the pattern. The input is \"a\" repeated, then \"!\". Pattern: /(.+?)(\\w+)\\.\\w+$$/"
+                    "text": "Error: This pattern's cost explodes with the length of its input. At 2000 characters it took 1500ms and at 4000 it took 11400ms of CPU time, 7.6x for twice the input, which is worse than quadratic. The input is \"b\" repeated, then \"!\". Pattern: /^(\\w+\\s?)*$/"
                   }
                 ]
               },
@@ -157,7 +157,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Site: at packages-internal/core-docs/src/Demo/Demo.tsx:45"
+                    "text": "Site: at tools/guide/src/Tour/Tour.tsx:88"
                   }
                 ]
               },
@@ -166,7 +166,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Package: packages-internal/core-docs"
+                    "text": "Package: tools/guide"
                   }
                 ]
               },
@@ -175,7 +175,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Achilles finding id: packages-internal/core-docs/REGEX_BLOWUP@src/Demo/Demo.tsx:45"
+                    "text": "Achilles finding id: tools/guide/REGEX_BLOWUP@src/Tour/Tour.tsx:88"
                   }
                 ]
               },
@@ -184,7 +184,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "Achilles fingerprint: creddafpa08a00f44ebf1100fb1d"
+                    "text": "Achilles fingerprint: creddafp9aa51d8ca91c423f3dfe"
                   }
                 ]
               },
@@ -205,7 +205,7 @@
                 "content": [
                   {
                     "type": "text",
-                    "text": "[the exploit program, 2572 characters, removed from this fixture]"
+                    "text": "[the exploit program, removed from this fixture]"
                   }
                 ]
               },
