@@ -16,13 +16,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { extraProbeEnv, extraProbesLines, fitMarkdown, parseExtraProbes } from '../findings.mjs';
-import { download } from '../launcher/fetch-engine.mjs';
+import { download, mintIdToken } from '../launcher/fetch-engine.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -747,5 +748,60 @@ describe('discover with an odd file name', () => {
     const r = runMode('discover', `${row('STATED')} ${row('PROPOSED')} ${finishedEvent({})}`);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.summary.split('\n').filter((l) => l === '  ``src/a`<img src=x> # h.js:3``').length, 2, r.summary);
+  });
+});
+
+describe('the engine fetch on a bad network', () => {
+  /** Runs `use(url)` against a local server whose answer to request n is `answer(n, res)`. */
+  const against = async (answer, use) => {
+    let n = 0;
+    const server = createServer((req, res) => answer((n += 1), res));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const got = await use(`http://127.0.0.1:${server.address().port}/`).then((value) => ({ value }), (error) => ({ error: error.message }));
+      return { ...got, requests: n };
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
+  };
+  const now = async () => {};
+  const fetchEngine = (url) => download({ endpoint: url, version: 'v0.1.31', licenseKey: '', token: 't', sleep: now });
+  const mint = (url) => mintIdToken({ ACTIONS_ID_TOKEN_REQUEST_URL: `${url}?a=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'runner-secret' }, fetch, now);
+  const cut = (res) => {
+    res.writeHead(200, { 'content-length': '1000' });
+    res.write('x'.repeat(300));
+    setTimeout(() => res.destroy(), 10);
+  };
+
+  it('a download that stops half way is tried again, and says what happened when it never finishes', async () => {
+    const once = await against((n, res) => (n === 1 ? cut(res) : res.end('y'.repeat(1000))), fetchEngine);
+    assert.equal(once.value?.length, 1000, once.error);
+    const always = await against((n, res) => cut(res), fetchEngine);
+    assert.equal(always.requests, 3);
+    assert.match(always.error, /^The download of the Achilles engine from http:\S+ stopped part way \(.+\)\. This is an outage on our side or a network problem on the runner, not a problem with your repository\.$/);
+  });
+  it('a refusal is still never retried', async () => {
+    const r = await against((n, res) => res.writeHead(403).end('{"message":"no"}'), fetchEngine);
+    assert.equal(r.requests, 1);
+    assert.equal(r.error, 'Achilles could not start: no');
+  });
+  it('a token request that drops or answers 503 is tried again', async () => {
+    for (const first of [(res) => res.destroy(), (res) => res.writeHead(503).end()]) {
+      const r = await against((n, res) => (n === 1 ? first(res) : res.end('{"value":"tok"}')), mint);
+      assert.deepEqual(r, { value: 'tok', requests: 2 });
+    }
+  });
+  it('a token request that never works names GitHub, not "fetch failed" alone, and never the runner token', async () => {
+    const dropped = await against((n, res) => res.destroy(), mint);
+    assert.equal(dropped.requests, 3);
+    assert.match(dropped.error, /^Achilles could not get a token from GitHub's OIDC provider \(fetch failed, \w+\)\. This is between the runner and GitHub/);
+    const refused = await against((n, res) => res.writeHead(403).end(), mint);
+    assert.equal(refused.requests, 1);
+    assert.match(refused.error, /^GitHub's OIDC provider answered 403 /);
+    assert.ok(!`${dropped.error}${refused.error}`.includes('runner-secret'));
+    const garbled = await against((n, res) => res.end('eyTOKEN'), mint);
+    assert.match(garbled.error, /\(the answer was not JSON\)/);
+    assert.ok(!garbled.error.includes('eyTOKEN'));
   });
 });
