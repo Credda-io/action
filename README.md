@@ -1625,6 +1625,9 @@ LICENSE                    Apache-2.0
 .github/workflows/ci.yml   three jobs on every pull request and push to main: the
                            two checks below and the node --test suites. What can
                            be proved with no engine, no network and no customer
+.github/workflows/release-canary.yml  runs the pinned engine through this action
+                           on one package with a known flaw and on its fixed
+                           version. `@v1` moves only to a commit where it is green
 .github/workflows/smoke.yml  asks the real endpoint for the real artifact with a
                            real OIDC token and checks the bytes against the
                            lockfile -- the one claim a laptop cannot prove
@@ -1672,6 +1675,9 @@ test/fake-fetch.mjs        loaded only by that test with `--import`: sends each
                            section, hostile paths and reasons, and every
                            single-package summary held to what it was before.
                            No network; `node --test` runs it
+.github/canary.mjs         the verdict on one release-canary target
+.github/canary.test.mjs    node:test over that verdict, on real engine outputs. No
+                           network; `node --test` runs it
 .github/fixtures/security-fix/  those engine outputs, and where they came from
 .github/fixtures/security-reach/  real engine outputs for that test, and where they
                            came from
