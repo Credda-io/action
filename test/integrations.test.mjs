@@ -661,6 +661,13 @@ describe('Linear', () => {
     assert.ok(!r.line.includes(SECRET));
   });
 
+  it('an answer with no list of issues is a failure, not an empty list', async () => {
+    const s = await make((req, res) => json(res, 200, req.body.query.includes('issueCreate') ? { data: { issueCreate: { success: true } } } : { data: {} }));
+    const r = await deliverLinear(linear(s));
+    assert.equal(r.created, 0);
+    assert.match(r.line, /Linear answered without a list of issues/);
+  });
+
   it('a GraphQL error message cannot carry a line break, a link or markup into the log or the job summary', async () => {
     const s = await make((req, res) => json(res, 200, { errors: [{ message: 'nope\r::add-mask::x [click](https://evil.test) <img src=https://evil.test/p.png> www.evil.test' }] }));
     const r = await deliverLinear(linear(s));
@@ -731,6 +738,21 @@ describe('Jira', () => {
     assert.match(text, /CWE: CWE-1321/);
     assert.match(text, /Achilles finding id: PROTOTYPE_POLLUTION@src\/merge1\.js:1/);
     assert.match(text, /"type":"link"/);
+  });
+
+  it('a wrong address that answers 200 to everything files nothing and is named', async () => {
+    const page = await make((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<html>Sign in</html>');
+    });
+    const r = await deliverJira(jira(page));
+    assert.equal(r.created, 0);
+    assert.match(r.line, /Jira was not delivered: .*Jira search answered 200 without a list of issues\. Check that jira-base-url is the address/);
+    // The search is Jira's, and the create is answered by something else.
+    const half = await make((req, res) => (req.url.includes('/search/jql') ? json(res, 200, { issues: [] }) : json(res, 200, {})));
+    const h = await deliverJira(jira(half));
+    assert.equal(h.created, 0);
+    assert.match(h.line, /Jira create answered 200 without the key of a new issue/);
   });
 
   it('uses the overridden issue type', async () => {

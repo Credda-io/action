@@ -526,11 +526,14 @@ export async function deliverLinear({ apiKey, teamId, repository, findings, runU
     }
     return r.json.data;
   };
-  const issues = (data) =>
-    (data?.issues?.nodes ?? []).map((n) => {
+  const issues = (data) => {
+    // No list is no answer. Read as an empty one, it would file every finding again on every run.
+    if (!Array.isArray(data?.issues?.nodes)) throw new Error('Linear answered without a list of issues');
+    return data.issues.nodes.map((n) => {
       const text = String(n?.description ?? '');
       return { key: n?.id, title: String(n?.title ?? ''), text, has: (token) => text.includes(token) };
     });
+  };
   const done = await fileOnce({
     repository,
     findings,
@@ -570,7 +573,9 @@ export async function deliverJira({ baseUrl, email, apiToken, projectKey, issueT
       body: JSON.stringify({ jql, maxResults, fields: ['summary', 'labels', 'description'] }),
     }, timeoutMs);
     if (!found.ok) throw new Error(`Jira search answered ${found.status}`);
-    return (found.json?.issues ?? []).map((i) => ({
+    // A sign-in page answers 200 to everything. Only Jira's own answer has this list.
+    if (!Array.isArray(found.json?.issues)) throw new Error(`Jira search answered ${found.status} without a list of issues. Check that jira-base-url is the address of your Jira Cloud site`);
+    return found.json.issues.map((i) => ({
       key: i?.key,
       title: String(i?.fields?.summary ?? ''),
       text: adfText(i?.fields?.description ?? null),
@@ -600,6 +605,7 @@ export async function deliverJira({ baseUrl, email, apiToken, projectKey, issueT
         }),
       }, timeoutMs);
       if (!made.ok) throw new Error(`Jira create answered ${made.status}`);
+      if (typeof made.json?.key !== 'string' || made.json.key === '') throw new Error(`Jira create answered ${made.status} without the key of a new issue`);
     },
   });
   const line = done.error === null ? issueLine('Jira', done, findings, max) : failure('Jira', done.error, [apiToken, email, auth, basic]);

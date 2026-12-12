@@ -347,7 +347,7 @@ describe('findings by package', () => {
       const title = body.variables?.input?.title ?? body.fields?.summary;
       if (title) titles.push(title);
       const search = String(body.query ?? '').startsWith('query') || new URL(url).pathname === '/rest/api/3/search/jql';
-      return new Response(JSON.stringify(search ? { data: { issues: { nodes: [] } }, issues: [] } : { data: { issueCreate: { success: true } } }), { status: 200 });
+      return new Response(JSON.stringify(search ? { data: { issues: { nodes: [] } }, issues: [] } : { key: 'P-1', data: { issueCreate: { success: true } } }), { status: 200 });
     };
     await deliverLinear({ apiKey: 'k', teamId: 't', repository: 'acme/widgets', findings: proven, runUrl: null, max: 10, fetch });
     await deliverJira({ baseUrl: 'https://acme.atlassian.net', email: 'e@acme.test', apiToken: 'tok1', projectKey: 'P', issueType: 'Bug', repository: 'acme/widgets', findings: proven, runUrl: null, max: 10, fetch });
