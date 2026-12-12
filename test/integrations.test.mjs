@@ -289,6 +289,19 @@ describe('Slack', () => {
     assert.equal(r.line.split('\n').length, 1);
   });
 
+  it('an address that answers 200 with a web page is not Slack', async () => {
+    const page = await make((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<!doctype html><title>Sign in</title>');
+    });
+    const r = await sendSlack({ webhookUrl: `${page.url}/services/T0/B0/PAGESECRET`, message: {}, fetch });
+    assert.equal(r.sent, false);
+    assert.match(r.line, /^Slack was not delivered: the address answered 200 with a web page/);
+    assert.ok(!r.line.includes('PAGESECRET'));
+    const slack = await make((req, res) => res.end('ok'));
+    assert.equal((await sendSlack({ webhookUrl: slack.url, message: {}, fetch })).sent, true);
+  });
+
   it('a redirect is not followed', async () => {
     const elsewhere = await make((req, res) => json(res, 200, {}));
     const s = await make((req, res) => {
@@ -1065,6 +1078,20 @@ describe('integrate.mjs, run as the action runs it', () => {
     assert.equal(none.text, 'Achilles could not read its own report in acme/widgets');
     assert.match(JSON.stringify(none.blocks), /\*Proven findings\*\\nnot known/);
     for (const m of [three, none]) assert.doesNotMatch(JSON.stringify(m), /No exploit succeeded|nothing proven|Ran 0 exploit/);
+  });
+
+  it('a max-issues that is not a number is named, and 10 applies', async () => {
+    const s = await make((req, res) => json(res, 200, { data: { issues: { nodes: [] }, issueCreate: { success: true } } }));
+    const file = securityJson(12);
+    const bad = await run('linear', { ...linearEnv(file), CREDDA_MAX_ISSUES: 'ten' }, s.url);
+    assert.match(bad.stdout, /max-issues is 'ten', which is not a whole number from 0 up, so 10 applies\./);
+    assert.match(bad.stdout, /Linear: 10 issue\(s\) created, 0 already open, 2 not filed \(max-issues 10\)/);
+    for (const [value, created] of [['3', 3], ['', 10], ['0', 0], ['03', 3]]) {
+      const r = await run('linear', { ...linearEnv(file), CREDDA_MAX_ISSUES: value }, s.url);
+      assert.doesNotMatch(r.stdout, /max-issues is '/);
+      assert.match(r.stdout, new RegExp(`Linear: ${created} issue\\(s\\) created`));
+    }
+    for (const value of ['-1', '1.5', '3 issues']) assert.match((await run('linear', { ...linearEnv(file), CREDDA_MAX_ISSUES: value }, s.url)).stdout, /so 10 applies/);
   });
 
   it('a clean run with notify-on findings sends nothing; with always it sends one message saying nothing was proven', async () => {

@@ -309,7 +309,7 @@ async function request(fetch, url, init, timeoutMs) {
   } catch {
     json = null;
   }
-  return { status: response.status, ok: response.ok, json };
+  return { status: response.status, ok: response.ok, json, page: /^\s*</.test(raw) };
 }
 
 /** An error as one line with no secret in it. */
@@ -336,6 +336,8 @@ export async function sendSlack({ webhookUrl, message, fetch, timeoutMs = TIMEOU
       body: JSON.stringify(message),
     }, timeoutMs);
     if (!r.ok) return { sent: false, line: `Slack was not delivered: the webhook answered ${r.status}. This run is unaffected.` };
+    // Slack answers `ok`. A web page is a sign-in or an error page at some other address.
+    if (r.page) return { sent: false, line: `Slack was not delivered: the address answered ${r.status} with a web page, which a Slack webhook does not. Check slack-webhook-url. This run is unaffected.` };
     return { sent: true, line: 'Slack message sent.' };
   } catch (error) {
     return { sent: false, line: failure('Slack', error, secrets) };
