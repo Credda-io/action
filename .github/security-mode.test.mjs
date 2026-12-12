@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { extraProbeEnv, extraProbesLines, fitMarkdown, parseExtraProbes } from '../findings.mjs';
+import { extraProbeEnv, extraProbesLines, fitBody, fitMarkdown, parseExtraProbes } from '../findings.mjs';
 import { download, mintIdToken } from '../launcher/fetch-engine.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -599,6 +599,20 @@ describe('fitMarkdown', () => {
     const out = fitMarkdown('x'.repeat(5000), 1000, 'cut');
     assert.ok(out.length <= 1000 && out.startsWith('xxx') && out.endsWith('cut\n'));
   });
+  it('a fence inside a list item is closed inside it, so the note is not read as code', () => {
+    const out = fitMarkdown(`- **X**\n\n  \`\`\`js\n${'  code();\n'.repeat(400)}  \`\`\`\n`, 1000, 'cut');
+    assert.match(out, /\n {2}code\(\);\n {2}```\n\ncut\n$/);
+  });
+  it('every open <details> is closed, whatever its attributes, so the note is never folded away', () => {
+    const out = fitMarkdown(`<details open><summary>a</summary>\n\n<details><summary>b</summary>\n\n${'text\n'.repeat(400)}`, 1000, 'cut');
+    assert.match(out, /\ntext\n<\/details><\/details>\n\ncut\n$/);
+  });
+  it('inline code that starts a line with three backticks opens no fence', () => {
+    assert.match(fitMarkdown(`\`\`\`one\`\`\` is code\n\n${'text\n'.repeat(400)}`, 1000, 'cut'), /\ntext\n\ncut\n$/);
+  });
+  it('a character of two units is never cut in half', () => {
+    for (const lead of ['', 'a', 'ab']) assert.ok(fitMarkdown(lead + '\u{1F600}'.repeat(5000), 1000, 'cut').isWellFormed(), lead);
+  });
 });
 
 describe('a job summary GitHub would refuse for its size', () => {
@@ -642,6 +656,24 @@ describe('a comment or pull request body GitHub would refuse for its length', ()
     assert.match(body, /The full text is on the job summary of \[this run\]\(https:\/\/github\.com\/acme\/widgets\/actions\/runs\/42\)/);
     assert.ok(readFileSync(r.outputs['report-path'], 'utf8').length > 80_000);
     assert.ok(r.summary.length > 80_000);
+  });
+  it('triage: the job summary holds the whole reply, as the cut comment says it does', () => {
+    const root = mkdtempSync(join(tmpdir(), 'credda-opened-'));
+    roots.push(root);
+    const opened = join(root, 'event.json');
+    writeFileSync(opened, JSON.stringify({ action: 'opened', issue: { number: 7, title: 't', body: 'b' }, repository: { private: false } }));
+    const r = runMode('triage', "process.stdout.write('line of a reply\\n'.repeat(5000) + 'THE END\\n'); process.exitCode = 6;", { GITHUB_EVENT_PATH: opened });
+    assert.equal(r.status, 0, r.stderr);
+    const body = readFileSync(r.outputs['body-path'], 'utf8');
+    assert.ok(body.length <= 65_536 && !body.includes('THE END'));
+    assert.match(body, /The full text is on the job summary/);
+    assert.match(r.summary, /THE END/);
+  });
+  it('a cut pull request body does not send the reader to a job summary that lacks the text', () => {
+    const out = fitBody('line\n'.repeat(20000), 'https://x.test/1', false);
+    assert.ok(out.length <= 65_536);
+    assert.match(out, /\*\*The rest was cut,\*\* because GitHub limits the length of this text\. It was written by \[this run\]\(https:\/\/x\.test\/1\)\./);
+    for (const file of ['sweep.mjs', 'security-fix.mjs']) assert.match(readFileSync(join(ROOT, file), 'utf8'), /, runUrl\(\), false\)/, file);
   });
   it('a short report is posted as it is', () => {
     const r = runMode('investigate', `${INVESTIGATED} ${REPORTS}`);

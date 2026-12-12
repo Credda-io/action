@@ -41,7 +41,7 @@ export const byteSize = (text) => Buffer.byteLength(String(text), 'utf8');
 
 /**
  * Markdown that fits in `max`, counted by `size`: whole, or cut at a line end with `note` after it. A code fence
- * or a <details> left open by the cut is closed first, so the note is read as text and not hidden inside it.
+ * or any <details> left open by the cut is closed first, so the note is read as text and not hidden inside it.
  */
 export function fitMarkdown(text, max, note, size = (s) => s.length) {
   const whole = String(text);
@@ -55,22 +55,25 @@ export function fitMarkdown(text, max, note, size = (s) => s.length) {
     used += size(line) + 1;
     if (used > room) break;
     kept.push(line);
-    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (mark !== null && fence === null) fence = mark[1];
-    else if (mark !== null && mark[1][0] === fence[0] && mark[1].length >= fence.length && mark[2].trim() === '') fence = null;
-    else if (fence === null) details += (line.match(/<details>/g) ?? []).length - (line.match(/<\/details>/g) ?? []).length;
+    // With its indentation: a fence inside a list item is closed only by one that is inside it too. A line such as
+    // "```a``` b" is inline code, so a backtick after the run opens nothing.
+    const mark = /^(\s*)(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line);
+    if (mark !== null && fence === null) fence = { indent: mark[1], run: mark[2] };
+    else if (mark !== null && mark[2][0] === fence.run[0] && mark[2].length >= fence.run.length && mark[3].trim() === '') fence = null;
+    else if (fence === null) details = Math.max(0, details + (line.match(/<details\b/g) ?? []).length - (line.match(/<\/details>/g) ?? []).length);
   }
-  // One line longer than everything allowed: a piece of it is worth more than nothing. No character is over 3 bytes a unit.
-  if (kept.length === 0) kept.push(whole.slice(0, Math.floor(room / 3)));
-  return [...kept, ...(fence === null ? [] : [fence]), ...(details > 0 ? ['</details>'] : []), '', note, ''].join('\n');
+  // One line longer than everything allowed: a piece of it is worth more than nothing. No character is over 3 bytes a
+  // unit, and a pair of units is kept or dropped together.
+  if (kept.length === 0) kept.push(whole.slice(0, Math.floor(room / 3)).replace(/[\uD800-\uDBFF]$/, ''));
+  return [...kept, ...(fence === null ? [] : [`${fence.indent}${fence.run}`]), ...(details > 0 ? ['</details>'.repeat(details)] : []), '', note, ''].join('\n');
 }
 
 /** The longest comment or pull request body this action sends. GitHub refuses one over 65,536 characters. */
 const BODY_LIMIT = 65_000;
 
-/** A comment or pull request body GitHub accepts: whole, or cut with a link to the run. */
-export const fitBody = (text, runUrl) =>
-  fitMarkdown(text, BODY_LIMIT, `**The rest was cut,** because GitHub limits the length of a comment. The full text is on the job summary of [this run](${runUrl}).`);
+/** A comment or pull request body GitHub accepts: whole, or cut with a link to the run. `onSummary` is whether that run's job summary holds the whole text. */
+export const fitBody = (text, runUrl, onSummary = true) =>
+  fitMarkdown(text, BODY_LIMIT, `**The rest was cut,** because GitHub limits the length of this text. ${onSummary ? `The full text is on the job summary of [this run](${runUrl}).` : `It was written by [this run](${runUrl}).`}`);
 
 /** Markdown text from the scanned repository: every ASCII punctuation mark escaped, so no link, image, HTML or markup forms. */
 export const markdownText = (text) => String(text).replace(/[!-/:-@[-`{-~]/g, '\\$&');

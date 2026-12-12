@@ -250,7 +250,7 @@ export function deliverSecurityFixes({ result, outDir, patchDir, workspace, repo
     writeFileSync(bodyPath, fitBody(securityFixBody({
       attempt, findings, engineVersion: String(result.engineVersion ?? 'unknown'),
       baseBranch: baseBranch || 'the scanned commit', baseSha: baseSha || 'unknown', runUrl,
-    }), runUrl()), 'utf8');
+    }), runUrl(), false), 'utf8');
     return { attempt, patchPath, bodyPath };
   });
 

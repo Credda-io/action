@@ -934,9 +934,10 @@ async function triage() {
   const willComment = commentMode !== 'false' && spoke && entitled;
 
   let commentFile = '';
+  const reply = spoke ? `${comment}\n\n${footer()}\n` : '';
   if (spoke) {
     commentFile = join(work, 'decline-reply.md');
-    writeFileSync(commentFile, fitBody(`${comment}\n\n${footer()}\n`, runUrl()), 'utf8');
+    writeFileSync(commentFile, fitBody(reply, runUrl()), 'utf8');
   }
 
   const verdict = willComment
@@ -946,7 +947,7 @@ async function triage() {
       : 'Credda had nothing specific to ask for in this report, so nothing was posted. That is the correct outcome for about half of all issues.';
   writeSummary(`${verdict}
 
-${spoke ? readFileSync(commentFile, 'utf8') : ''}
+${reply}
 `);
 
   output('skipped', 'false');

@@ -267,7 +267,7 @@ export async function sweep(ctx) {
     writeFileSync(patchFile, String(patch.stdout), 'utf8');
     writeFileSync(
       bodyFile,
-      fitBody(`${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`, runUrl()),
+      fitBody(`${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`, runUrl(), false),
       'utf8',
     );
 
