@@ -76,6 +76,9 @@ function guardToken() {
  *   output: (name: string, value: string) => void,
  *   writeSummary: (text: string) => void,
  *   runUrl: () => string,
+ *   die: (message: string) => never,
+ *   noExit: (ran: object) => string,
+ *   showStderr: (ran: object) => void,
  * }} ctx
  */
 export async function sweep(ctx) {
@@ -91,6 +94,9 @@ export async function sweep(ctx) {
     output,
     writeSummary,
     runUrl,
+    die,
+    noExit,
+    showStderr,
   } = ctx;
 
   mkdirSync(work, { recursive: true });
@@ -107,17 +113,13 @@ export async function sweep(ctx) {
     ['discover', workspace, '--out', candidatesDir, '--max-files', String(maxFiles)],
     'pipe',
   );
-  if (discovered.error !== undefined || discovered.status === null) {
-    console.error(`Credda discovery could not be started: ${discovered.error?.message ?? 'unknown error'}`);
-    process.exit(1);
-  }
+  if (discovered.error !== undefined || discovered.status === null) die(noExit(discovered));
   if (discovered.status !== 0) {
     // A non-zero discover is Credda failing to read the repository, not a clean
     // repository. Reporting "0 candidates" for it would read exactly like a
     // clean tree, which is the one thing this must not do.
-    console.error(String(discovered.stderr ?? '').slice(0, 4000));
-    console.error('Credda discovery did not finish, so nothing is being reported.');
-    process.exit(1);
+    showStderr(discovered);
+    die(`Achilles discovery did not finish (exit ${discovered.status}), so nothing is reported. This is not a result about your code. The engine's own message is above this line in the log.`);
   }
 
   // Every regular file the discovery wrote is a candidate report. Sorted so the

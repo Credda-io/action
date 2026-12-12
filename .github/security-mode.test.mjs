@@ -468,3 +468,25 @@ describe('a result left by an earlier step of the same job', () => {
     assert.equal(r.outputs.candidates, '0');
   });
 });
+
+describe('an engine that did not finish', () => {
+  for (const mode of ['discover', 'sweep', 'security']) {
+    it(`${mode}: stopped by the runner is red, and the annotation and the summary say so`, () => {
+      const r = runMode(mode, "process.kill(process.pid, 'SIGKILL');");
+      assert.equal(r.status, 1);
+      assert.match(r.annotations.join('\n'), /^::error::The Achilles engine was stopped by SIGKILL before it finished, so nothing is reported\. This is not a result about your code\./);
+      assert.match(r.summary, /### Achilles did not finish/);
+    });
+    it(`${mode}: a failing exit is red, and the annotation and the summary say so`, () => {
+      const r = runMode(mode, "console.error('::error::forged'); process.exit(2);");
+      assert.equal(r.status, 1);
+      assert.match(r.stdout, /^::error::Achilles (?:discovery|security) did not finish \(exit 2\), so nothing is reported\./m);
+      assert.match(r.summary, /### Achilles did not finish/);
+      if (mode === 'security') return; // its stderr goes straight to the log, between the same two commands
+      const lines = r.stdout.split('\n');
+      const open = lines.findIndex((l) => l.startsWith('::stop-commands::'));
+      const at = lines.indexOf('::error::forged');
+      assert.ok(open !== -1 && at > open && lines.indexOf(`::${lines[open].slice('::stop-commands::'.length)}::`) > at, r.stdout);
+    });
+  }
+});

@@ -308,6 +308,25 @@ function die(message) {
   process.exit(1);
 }
 
+/** Why the engine left no exit code: it never ran, or something stopped it. */
+function noExit(ran) {
+  if (ran.error === undefined && ran.signal) {
+    return `The Achilles engine was stopped by ${ran.signal} before it finished, so nothing is reported. This is not a result about your code. ` +
+      'A runner does that when it is out of memory or the job is cancelled.';
+  }
+  return `Achilles could not be started: ${ran.error?.message ?? 'unknown error'}`;
+}
+
+/** Prints what the engine wrote to stderr. It can quote the repository, so it cannot issue workflow commands. */
+function showStderr(ran) {
+  const said = String(ran.stderr ?? '').slice(0, 4000).trimEnd();
+  if (said === '') return;
+  const guard = `credda-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  console.log(`::stop-commands::${guard}`);
+  console.log(said);
+  console.log(`::${guard}::`);
+}
+
 /**
  * Ends the job without running anything, and says so where a person will look.
  *
@@ -950,10 +969,7 @@ async function discover() {
   // types, and an unknown one must not take the job red.
   const ran = credda(['discover', checkout, '--json', '--max-files', maxDiscoverFiles], 'pipe');
 
-  if (ran.error !== undefined || ran.status === null) {
-    console.error(`Credda could not be started: ${ran.error?.message ?? 'unknown error'}`);
-    process.exit(1);
-  }
+  if (ran.error !== undefined || ran.status === null) die(noExit(ran));
 
   const events = [];
   for (const line of String(ran.stdout ?? '').split('\n')) {
@@ -973,9 +989,8 @@ async function discover() {
     // No finishing event means the run did not complete, and reporting "0
     // candidates" for a run that never finished is the worst thing this could
     // print: it reads exactly like a clean repository.
-    console.error(String(ran.stderr ?? '').slice(0, 4000));
-    console.error('Credda discovery did not finish, so nothing is being reported.');
-    process.exit(1);
+    showStderr(ran);
+    die(`Achilles discovery did not finish (exit ${ran.status}), so nothing is reported. This is not a result about your code. The engine's own message is above this line in the log.`);
   }
 
   const stated = candidates.filter((one) => one.standing === 'STATED');
@@ -1115,9 +1130,7 @@ async function security() {
   const ran = credda(['security', workspace, '--out', out, ...(fix ? ['--fix'] : [])], 'inherit', extraProbeEnv(extra.names));
   console.log(`::${guard}::`);
 
-  if (ran.error !== undefined || ran.status === null) {
-    die(`Achilles could not be started: ${ran.error?.message ?? 'unknown error'}`);
-  }
+  if (ran.error !== undefined || ran.status === null) die(noExit(ran));
   const resultPath = join(out, 'security.json');
   if (ran.status !== 0 || !existsSync(resultPath)) {
     die(
@@ -1357,6 +1370,9 @@ if (mode === 'triage') {
     output,
     writeSummary,
     runUrl,
+    die,
+    noExit,
+    showStderr,
   });
 } else {
   die(`The \`mode\` input is '${oneLine(mode)}'. It must be 'security', 'discover', 'sweep', 'investigate' or 'triage'.`);
