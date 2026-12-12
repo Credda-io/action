@@ -1,9 +1,37 @@
 # Changelog
 
 Behaviour changes a workflow author needs to know about. Engine versions are
-recorded in `engine.lock.json` and the release notes of each tag.
+recorded in `engine.lock.json` and the release notes of each tag. Each dated
+section is live on `@v1` from that date (UTC).
 
 ## Unreleased
+
+Nothing yet.
+
+## 2026-12-12: engine v0.1.31
+
+### Changed: security mode reports PROVEN only when a separate witness run confirms it
+
+- **Before:** a finding could be reported as proven from the probe's own run.
+- **Now:** a probe's own output is only a claim. It becomes PROVEN when a
+  separate witness run repeats the exploit in fresh processes, next to a control
+  run, and sees the effect. The witness covers four classes, in JavaScript and
+  TypeScript packages: prototype pollution, injection to execution (with
+  `extra-probes: injection`), path traversal that writes a file, and archive
+  traversal.
+- **Not covered yet, so never reported as a finding:** slow regular
+  expressions, credentials sent across a redirect, signature and
+  certificate-chain verification bypass, SSRF, reflected XSS, path traversal that
+  only reads, fuzz findings, and every class in Python packages. These probes
+  still run. A hit has the verdict `CLAIMED`, or `REFUSED` when a witness
+  checked it and it did not hold, in `security.json`. The job summary counts both as
+  "with a verdict this action does not know". A fuzz hit is listed under
+  `dropped` in the fuzz record instead.
+- **What to do:** if you gate on `security-findings`, a `0` no longer speaks for
+  the classes the witness does not cover. To see the claims, set
+  `keep-report: 'true'` and look for `CLAIMED`
+  and `dropped` in `security.json`. Treat a claim
+  as something to check, not as a proof.
 
 ### Added: `ci-verdict`, labels for failed jobs on the job summary (off by default)
 
@@ -26,9 +54,6 @@ recorded in `engine.lock.json` and the release notes of each tag.
   repository's or organization's default token permissions. See
   "Labelling failed jobs" in README.md.
 
-This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
-carries it.
-
 ### Added: `pr-comment`, one proven comment on a pull request (off by default)
 
 - **Before:** security mode posted nothing. Findings went to the job summary
@@ -46,8 +71,7 @@ carries it.
   `pr-comment: 'true'` and add `pull-requests: write` to your workflow's
   `permissions:` block. See "One comment on the pull request" in README.md.
 
-This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
-carries it.
+## 2026-12-07
 
 ### Changed: security runs report a metering receipt
 
@@ -62,9 +86,6 @@ carries it.
   the reason, and the run still finishes with its normal result.
 - **What to do:** nothing. `metering-url: ''` still turns the request off.
 
-This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
-carries it.
-
 ### Changed: the `label` default is `credda`
 
 - **Before:** `label` defaulted to `credda,codereef`, carrying both names through
@@ -78,6 +99,3 @@ carries it.
   `if: github.event.label.name == 'codereef'` in your workflow to `credda`. See
   "If your issues use the `codereef` label" in README.md.
 - **Next:** a later release drops the `codereef` alias. This file will say which.
-
-This takes effect for `@v1` users only when the `v1` tag is moved to a commit that
-carries it.
