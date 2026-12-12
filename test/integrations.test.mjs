@@ -653,6 +653,33 @@ describe('Linear', () => {
     assert.equal(s.seen.length, 0);
   });
 
+  it('one issue Linear refuses does not stop the ones after it, on this run or the next', async () => {
+    const lin = statefulLinear();
+    const s = await make((req, res, seen) => (req.body.variables?.input?.title.includes('merge1.js') ? json(res, 200, { errors: [{ message: 'title refused' }] }) : lin.handler(req, res, seen)));
+    const r = await deliverLinear(linear(s));
+    assert.equal(r.created, 2);
+    assert.equal(r.line, 'Linear: 2 issue(s) created, 0 already open, 1 not filed. The first failure was Error: Linear returned errors: title refused. This run is unaffected.');
+    const again = await deliverLinear(linear(s));
+    assert.match(again.line, /^Linear: 0 issue\(s\) created, 2 already open, 1 not filed\. The first failure was /);
+  });
+
+  it('says what it filed before a failure, and stops when the tracker refuses everything or is gone', async () => {
+    let made = 0;
+    const third = await make((req, res) => {
+      if (!req.body.query.includes('issueCreate')) return json(res, 200, { data: { issues: { nodes: [] } } });
+      made += 1;
+      return made < 3 ? json(res, 200, { data: { issueCreate: { success: true } } }) : res.socket.destroy();
+    });
+    const r = await deliverLinear(linear(third, { findings: readFindings(securityJson(6)).proven }));
+    assert.equal(made, 3, 'a request that did not arrive stops it');
+    assert.match(r.line, /^Linear: 2 issue\(s\) created, 0 already open, 4 not filed\. The first failure was TypeError/);
+    assert.doesNotMatch(r.line, /not delivered/);
+    const none = await make((req, res) => (req.body.query.includes('issueCreate') ? json(res, 500, {}) : json(res, 200, { data: { issues: { nodes: [] } } })));
+    const n = await deliverLinear(linear(none, { findings: readFindings(securityJson(6)).proven }));
+    assert.equal(none.seen.filter((x) => x.body.query.includes('issueCreate')).length, 3);
+    assert.equal(n.line, 'Linear was not delivered: Error: Linear answered 500. This run is unaffected.');
+  });
+
   it('a GraphQL error body on a 200 is a failure, one line, no secret', async () => {
     const s = await make((req, res) => json(res, 200, { errors: [{ message: `bad key ${SECRET}\nsecond line` }] }));
     const r = await deliverLinear(linear(s));

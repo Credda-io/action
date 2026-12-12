@@ -306,11 +306,13 @@ async function request(fetch, url, init, timeoutMs) {
   return { status: response.status, ok: response.ok, json };
 }
 
-function failure(label, error, secrets) {
+/** An error as one line with no secret in it. */
+function errorText(error, secrets) {
   const code = error?.cause?.code ?? error?.code;
-  const said = error instanceof Error ? `${error.name}${code ? ` ${code}` : ''}: ${error.message}` : String(error);
-  return `${label} was not delivered: ${firstLine(scrub(said, secrets))}. This run is unaffected.`;
+  return firstLine(scrub(error instanceof Error ? `${error.name}${code ? ` ${code}` : ''}: ${error.message}` : String(error), secrets));
 }
+
+const failure = (label, error, secrets) => `${label} was not delivered: ${errorText(error, secrets)}. This run is unaffected.`;
 
 /** Posts the Slack message. Never throws; the URL is never in the returned line. */
 export async function sendSlack({ webhookUrl, message, fetch, timeoutMs = TIMEOUT_MS }) {
@@ -427,6 +429,11 @@ export function jiraDescription(f, runUrl, fp, all = [f]) {
 
 /* --------------------------- one issue per identity --------------------------- */
 
+/** The tracker answered, and the answer was no. Anything else that goes wrong is a request that did not arrive. */
+class Refused extends Error {}
+/** After this many refused issues the rest are not tried: the tracker refuses all of them, not one. */
+const MAX_REFUSED = 3;
+
 /** Every text in a Jira document, one line per block. A tracker answered it, so nothing about its shape is assumed. */
 const adfText = (node) =>
   node === null || typeof node !== 'object'
@@ -436,8 +443,9 @@ const adfText = (node) =>
 /**
  * Files one issue per identity and skips what is already open. `search(token)` and
  * `searchTitle(start)` answer the tracker's open issues as `{ key, title, text,
- * has(token) }`; `create(issue)` files one or throws. It stops at the first failure
- * and returns it as `error`, and never throws.
+ * has(token) }`; `create(issue)` files one or throws. One issue the tracker refuses
+ * does not stop the ones after it. A failed search, or a request that did not arrive,
+ * stops it. The first failure is returned as `error`, and nothing is thrown.
  *
  * An issue filed before finding-identity.mjs carries the older value, a hash of the
  * engine's id. It is looked for by that value, and, when the id ends in a line, by
@@ -449,6 +457,7 @@ const adfText = (node) =>
 async function fileOnce({ repository, findings, max, search, searchTitle, create }) {
   const groups = groupByIdentity(repository, findings, factsOf);
   const done = { created: 0, skipped: 0, groups: groups.length, error: null };
+  let refused = 0;
   const used = new Set();
   const take = (issues, f) => {
     const issue = issues.find((i) => !used.has(i.key) && !aboutAnother(i.text, factsOf(f)));
@@ -481,20 +490,28 @@ async function fileOnce({ repository, findings, max, search, searchTitle, create
         done.skipped += 1;
         continue;
       }
-      await create({ fp, all, tokens });
-      done.created += 1;
+      try {
+        await create({ fp, all, tokens });
+        done.created += 1;
+      } catch (error) {
+        done.error ??= error;
+        refused += 1;
+        if (!(error instanceof Refused) || refused >= MAX_REFUSED) break;
+      }
     }
   } catch (error) {
-    done.error = error;
+    done.error ??= error;
   }
   return done;
 }
 
-/** What the log and the job summary say of a delivery that did not fail. */
-function issueLine(name, { created, skipped, groups }, findings, max) {
-  const capped = groups - skipped - created;
+/** What the log and the job summary say: what was filed, also when something failed after it. */
+function issueLine(name, { created, skipped, groups, error }, findings, max, secrets) {
+  if (error !== null && created + skipped === 0) return failure(name, error, secrets);
+  const left = groups - skipped - created;
+  const why = error === null ? ` (max-issues ${max})` : `. The first failure was ${errorText(error, secrets)}. This run is unaffected`;
   const shared = findings.length > groups ? ` The ${findings.length} proven findings make ${groups} issue(s), because the report does not tell some of them apart.` : '';
-  return `${name}: ${created} issue(s) created, ${skipped} already open${capped > 0 ? `, ${capped} not filed (max-issues ${max})` : ''}.${shared}`;
+  return `${name}: ${created} issue(s) created, ${skipped} already open${left > 0 ? `, ${left} not filed${why}` : ''}.${shared}`;
 }
 
 /* ---------------------------------- Linear ---------------------------------- */
@@ -511,18 +528,17 @@ const LINEAR_CREATE =
 
 /**
  * One Linear issue per identity, skipping any already open, capped at `max`
- * created. Stops at the first failure with one line. Unproven patterns are never
- * passed in.
+ * created. Any failure is one line. Unproven patterns are never passed in.
  */
 export async function deliverLinear({ apiKey, teamId, repository, findings, runUrl, max, fetch, apiUrl = LINEAR_API, timeoutMs = TIMEOUT_MS }) {
   const headers = { 'content-type': 'application/json', authorization: apiKey };
   const gql = async (query, variables) => {
     const r = await request(fetch, apiUrl, { method: 'POST', headers, body: JSON.stringify({ query, variables }) }, timeoutMs);
-    if (!r.ok) throw new Error(`Linear answered ${r.status}`);
+    if (!r.ok) throw new Refused(`Linear answered ${r.status}`);
     if (r.json === null || (Array.isArray(r.json.errors) && r.json.errors.length > 0)) {
       // The server's own words reach the log and the job summary, so only letters, digits and plain punctuation pass.
       const said = firstLine(r.json?.errors?.[0]?.message ?? 'no JSON body').replace(/[^A-Za-z0-9 ,'_-]/g, ' ');
-      throw new Error(`Linear returned errors: ${cap(said, 120, '...')}`);
+      throw new Refused(`Linear returned errors: ${cap(said, 120, '...')}`);
     }
     return r.json.data;
   };
@@ -544,10 +560,10 @@ export async function deliverLinear({ apiKey, teamId, repository, findings, runU
       const made = await gql(LINEAR_CREATE, {
         input: { teamId, title: issueTitle(all[0], all.length), description: linearDescription(all[0], runUrl, fp, all) },
       });
-      if (made?.issueCreate?.success !== true) throw new Error('Linear did not confirm issueCreate');
+      if (made?.issueCreate?.success !== true) throw new Refused('Linear did not confirm issueCreate');
     },
   });
-  const line = done.error === null ? issueLine('Linear', done, findings, max) : failure('Linear', done.error, [apiKey]);
+  const line = issueLine('Linear', done, findings, max, [apiKey]);
   return { created: done.created, skipped: done.skipped, line };
 }
 
@@ -604,10 +620,10 @@ export async function deliverJira({ baseUrl, email, apiToken, projectKey, issueT
           },
         }),
       }, timeoutMs);
-      if (!made.ok) throw new Error(`Jira create answered ${made.status}`);
-      if (typeof made.json?.key !== 'string' || made.json.key === '') throw new Error(`Jira create answered ${made.status} without the key of a new issue`);
+      if (!made.ok) throw new Refused(`Jira create answered ${made.status}`);
+      if (typeof made.json?.key !== 'string' || made.json.key === '') throw new Refused(`Jira create answered ${made.status} without the key of a new issue`);
     },
   });
-  const line = done.error === null ? issueLine('Jira', done, findings, max) : failure('Jira', done.error, [apiToken, email, auth, basic]);
+  const line = issueLine('Jira', done, findings, max, [apiToken, email, auth, basic]);
   return { created: done.created, skipped: done.skipped, line };
 }
