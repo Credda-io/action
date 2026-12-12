@@ -222,46 +222,50 @@ const slackText = (raw, max) => {
  * Block Kit message. At most 5 proven findings; unproven only as a labelled count.
  * `reach` is findings.mjs's one line of counts and `warning` its reachWarning, so
  * a run that could not exercise the code never posts as "No exploit succeeded".
+ * `unreadable` says security.json could not be read here, so `findings` is empty
+ * whatever the run proved: `statedFindings`, its own output, is the count then.
  */
-export function slackMessage({ repository, mode, outcome, runUrl, findings, unprovenCount, statedFindings, probes = 0, fuzzed = 0, claims = 0, reach = '', warning = null, workspace = null }) {
+export function slackMessage({ repository, mode, outcome, runUrl, findings, unprovenCount, statedFindings, probes = 0, fuzzed = 0, claims = 0, reach = '', warning = null, workspace = null, unreadable = false }) {
   const security = mode === 'security';
-  const count = security ? findings.length : statedFindings;
+  const unread = security && unreadable;
+  const count = security && !unread ? findings.length : statedFindings;
   const limited = security && count === 0 && warning !== null;
   // A workspace where some packages were not exercised never posts as "No exploit succeeded".
   const partial = security && count === 0 && !limited && workspace?.partial === true;
-  const headline = security
-    ? count > 0
-      ? `Achilles proved ${count} finding${count === 1 ? '' : 's'} in ${repository}`
-      : limited
-        ? `Achilles could not exercise the code in ${repository}`
-        : partial
-          ? `${workspace.lead.replace(/\.$/, '')} in ${repository}`
-          : claims > 0
-            ? `No finding was proven in ${repository}`
-            : `No exploit succeeded in ${repository}`
-    : `Achilles ${outcome === '' ? 'ran' : `reached ${outcome}`} in ${repository}`;
+  // The headline, and the Outcome field.
+  const verdict = () => {
+    if (!security) return [`Achilles ${outcome === '' ? 'ran' : `reached ${outcome}`} in ${repository}`, outcome || 'established a result'];
+    if (count > 0) return [`Achilles proved ${count} finding${count === 1 ? '' : 's'} in ${repository}`, 'findings proven by exploit'];
+    if (unread) return [`Achilles could not read its own report in ${repository}`, 'not known: the report could not be read'];
+    if (limited) return [`Achilles could not exercise the code in ${repository}`, 'could not exercise the code'];
+    if (partial) return [`${workspace.lead.replace(/\.$/, '')} in ${repository}`, 'nothing proven in the packages exercised'];
+    return [claims > 0 ? `No finding was proven in ${repository}` : `No exploit succeeded in ${repository}`, 'nothing proven'];
+  };
+  const [headline, said] = verdict();
   const blocks = [
     { type: 'header', text: { type: 'plain_text', text: cap(headline, 150, '...') } },
     {
       type: 'section',
       fields: [
         { type: 'mrkdwn', text: `*Repository*\n${slackText(repository, 1900)}` },
-        { type: 'mrkdwn', text: `*Outcome*\n${slackText(security ? (count > 0 ? 'findings proven by exploit' : limited ? 'could not exercise the code' : partial ? 'nothing proven in the packages exercised' : 'nothing proven') : outcome || 'established a result', 1900)}` },
-        { type: 'mrkdwn', text: `*${security ? 'Proven findings' : 'Stated findings'}*\n${count}` },
+        { type: 'mrkdwn', text: `*Outcome*\n${slackText(said, 1900)}` },
+        { type: 'mrkdwn', text: `*${security ? 'Proven findings' : 'Stated findings'}*\n${unread && count === 0 ? 'not known' : count}` },
       ],
     },
   ];
   if (limited) {
     // The engine's words are the repository's text, escaped by slackText like every other field.
-    const said = warning.said ? ` The engine said: ${warning.said}` : '';
-    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackText(`${warning.lead} ${warning.why}${said}`, SLACK_TEXT_LIMIT) } });
+    const engine = warning.said ? ` The engine said: ${warning.said}` : '';
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackText(`${warning.lead} ${warning.why}${engine}`, SLACK_TEXT_LIMIT) } });
   }
   if (security && workspace !== null) {
     // The paths and the engine's reasons are the repository's text, escaped by slackText.
     const missed = workspace.missed.length > 0 ? ` It did not exercise ${missedText(workspace.missed, (s) => s, cutLine)}.` : '';
     blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackText(`${workspace.lead}${missed}`, SLACK_TEXT_LIMIT) } });
   }
-  if (security && count === 0) {
+  if (unread) {
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `This step could not read the run's report (security.json), so ${count > 0 ? 'the findings are not listed here' : 'this message says nothing about what was found'}. Read the job summary.` } });
+  } else if (security && count === 0) {
     blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackText(`${ranText(probes, fuzzed)}. ${nothingProvenText(claims)}`, SLACK_TEXT_LIMIT) } });
   }
   for (const f of findings.slice(0, 5)) {

@@ -993,6 +993,20 @@ describe('integrate.mjs, run as the action runs it', () => {
     assert.equal(s.seen.length, 0);
   });
 
+  it('Slack is never told that no exploit succeeded when security.json could not be read', async () => {
+    const s = await make((req, res) => json(res, 200, {}));
+    const gone = join(tmpdir(), 'credda-no-such-dir', 'security.json');
+    await run('slack', { ...slackEnv(gone), CREDDA_SECURITY_FINDINGS: '3' }, s.url);
+    await run('slack', { ...slackEnv(gone, 'always'), CREDDA_SECURITY_FINDINGS: '0' }, s.url);
+    assert.equal(s.seen.length, 2);
+    const [three, none] = s.seen.map((r) => r.body);
+    assert.equal(three.text, 'Achilles proved 3 findings in acme/widgets');
+    assert.match(JSON.stringify(three.blocks), /could not read the run's report \(security\.json\), so the findings are not listed here\. Read the job summary\./);
+    assert.equal(none.text, 'Achilles could not read its own report in acme/widgets');
+    assert.match(JSON.stringify(none.blocks), /\*Proven findings\*\\nnot known/);
+    for (const m of [three, none]) assert.doesNotMatch(JSON.stringify(m), /No exploit succeeded|nothing proven|Ran 0 exploit/);
+  });
+
   it('a clean run with notify-on findings sends nothing; with always it sends one message saying nothing was proven', async () => {
     const s = await make((req, res) => json(res, 200, {}));
     const file = writeJson([]);

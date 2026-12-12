@@ -107,6 +107,7 @@ try {
           reach: loaded?.reach ?? '',
           warning: loaded?.warning ?? null,
           workspace: loaded?.workspace ?? null,
+          unreadable: mode === 'security' && loaded === null,
         });
         say((await sendSlack({ webhookUrl: url, message, fetch: globalThis.fetch })).line);
       }
