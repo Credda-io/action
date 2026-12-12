@@ -12,8 +12,7 @@ Nothing yet.
 
 ### Changed: security mode reports PROVEN only when a separate witness run confirms it
 
-- **Before:** a probe that printed its finding and exited with an error was
-  reported as a proven finding, in every bug class.
+- **Before:** a finding could be reported as proven from the probe's own run.
 - **Now:** a probe's own output is only a claim. It becomes PROVEN when a
   separate witness run repeats the exploit in fresh processes, next to a control
   run, and sees the effect. The witness covers four classes, in JavaScript and
