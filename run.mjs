@@ -1173,6 +1173,11 @@ function discoverSummary(stated, proposed, finished, unread) {
  * 2026-12-12). Comparing the new merge commit with the old base would blame this pull request for what others merged in
  * between. So when the checkout is that merge commit, its first parent is the base.
  *
+ * ONLY THE COMMIT THIS EVENT IS ABOUT: the pull request's head, or GitHub's merge of it (GITHUB_SHA). On any other commit
+ * the base can be wrong in the direction that hides a finding. With `ref:` naming the base branch, the base would be
+ * compared with itself and every finding called older. With `ref:` naming the pull request's branch, an old run started
+ * again would meet newer commits, and the base its event names would be too old.
+ *
  * The event is data. A commit id is checked to be hex and is passed as one argument, never through a shell.
  */
 function compareBase() {
@@ -1190,15 +1195,24 @@ function compareBase() {
   };
   const commitId = (text) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(text));
   const named = event.pull_request?.base?.sha;
+  const change = event.pull_request?.head?.sha;
   if (!commitId(named)) return none('The event names no base commit.');
-  const head = git('rev-list', '--parents', '-n', '1', 'HEAD');
-  if (!head.ok) return none(`git could not read the checkout: ${codeSpan(head.said)}. Check that \`actions/checkout\` ran before this action.`);
-  const parents = head.out.split(' ').slice(1);
-  const base = parents.length === 2 && parents[1] === event.pull_request?.head?.sha ? parents[0] : named;
-  if (git('merge-base', base, 'HEAD').ok) return { base, why: '' };
+  if (!commitId(change)) return none('The event names no head commit.');
+  const read = git('rev-list', '--parents', '-n', '1', 'HEAD');
+  if (!read.ok) return none(`git could not read the checkout: ${codeSpan(read.said)}. Check that \`actions/checkout\` ran before this action.`);
+  const [head, ...parents] = read.out.split(' ');
+  // A checkout one commit deep shows no parents. It has no base either, and is told so below.
+  const merged = head === process.env['GITHUB_SHA'] && (parents.length === 0 || (parents.length === 2 && parents[1] === change));
+  if (head !== change && !merged) {
+    return none('The commit checked out is not the head of this pull request, or GitHub\'s merge of it. Use `actions/checkout` without `ref:`.');
+  }
+  const base = (merged ? parents[0] : null) ?? named;
+  const shared = git('merge-base', base, 'HEAD');
+  if (shared.ok && shared.out === head) return none('The base already holds the commit checked out, so there is nothing to compare it with.');
+  if (shared.ok) return { base, why: '' };
   return none(git('rev-parse', '--is-shallow-repository').out === 'true'
     ? 'The checkout is shallow, so it does not hold the base commit. Set `fetch-depth: 0` under `with:` on the `actions/checkout` step of this job.'
-    : `The checkout shares no commit with the base \`${base.slice(0, 12)}\`. Check out this pull request, with \`fetch-depth: 0\` on \`actions/checkout\`.`);
+    : `The checkout does not hold the base \`${base.slice(0, 12)}\`. Use \`actions/checkout\` with \`fetch-depth: 0\`, and without \`repository:\` and \`ref:\`.`);
 }
 
 /**

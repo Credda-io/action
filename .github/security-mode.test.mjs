@@ -965,6 +965,14 @@ const history = (() => {
     git(up, 'checkout', '-q', '--detach');
     git(up, 'merge', '-q', '--no-ff', '-m', 'Merge', 'pr');
     git(up, 'update-ref', 'refs/pull/1/merge', 'HEAD');
+    const merge = git(up, 'rev-parse', 'HEAD');
+    // After that run: the author merges the base in and pushes again. And one who committed on a laptop and then ran `git pull`.
+    git(up, 'checkout', '-q', '-b', 'pushed-again', 'pr');
+    git(up, 'merge', '-q', '--no-ff', '-m', 'Merge main', 'main');
+    const again = commit('one-more');
+    git(up, 'checkout', '-q', '-b', 'pulled', opened);
+    commit('on-the-laptop');
+    git(up, 'merge', '-q', '--no-ff', '-m', 'Merge the pushed branch', 'pr');
     git(up, 'checkout', '-q', 'main');
     /** What actions/checkout does: one ref, at a depth, checked out detached. */
     const checkout = (name, ref, depth) => {
@@ -975,10 +983,13 @@ const history = (() => {
       git(dir, 'checkout', '-q', '--detach', 'FETCH_HEAD');
       return dir;
     };
-    const event = join(root, 'event.json');
-    writeFileSync(event, JSON.stringify({ action: 'reopened', number: 1, pull_request: { number: 1, base: { ref: 'main', sha: opened }, head: { ref: 'pr', sha: head } } }));
+    const eventOf = (name, base, change) => {
+      writeFileSync(join(root, name), JSON.stringify({ action: 'reopened', number: 1, pull_request: { number: 1, base: { ref: 'main', sha: base }, head: { ref: 'pr', sha: change } } }));
+      return join(root, name);
+    };
+    const event = eventOf('event.json', opened, head);
     made = {
-      root, opened, head, moved, event, git,
+      root, opened, head, moved, merge, again, event, eventOf, git, checkout,
       full: checkout('full', 'refs/pull/1/merge', 0), shallow: checkout('shallow', 'refs/pull/1/merge', 1), two: checkout('two', 'refs/pull/1/merge', 2), branch: checkout('branch', 'refs/heads/pr', 0),
     };
     return made;
@@ -988,7 +999,7 @@ const history = (() => {
 /** A security run on a pull_request event with the input on. The engine prints the arguments it was given. */
 const ARGS = "console.log('ENGINE ' + JSON.stringify(args)); ";
 const onPull = (report, { workspace = history().full, event = history().event, env = {}, engine = ARGS + writeReport(report) } = {}) => {
-  const r = runMode('security', engine, { CREDDA_COMPARE_WITH_BASE: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_WORKSPACE: workspace, GITHUB_EVENT_PATH: event, ...env });
+  const r = runMode('security', engine, { CREDDA_COMPARE_WITH_BASE: 'true', GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: history().merge, GITHUB_WORKSPACE: workspace, GITHUB_EVENT_PATH: event, ...env });
   const ran = r.stdout.split('\n').filter((l) => l.startsWith('ENGINE ')).map((l) => JSON.parse(l.slice(7)));
   return { ...r, ran, base: ran.map((a) => (a.includes('--base') ? a[a.indexOf('--base') + 1] : null)), count: r.outputs['security-new-or-unknown'] };
 };
@@ -1005,6 +1016,35 @@ describe('compare-with-base: the commit the engine is given', () => {
   });
   it('a checkout two commits deep holds the first parent, and that is enough', () => {
     assert.deepEqual(onPull(engineReport(MIXED), { workspace: history().two }).base, [history().moved]);
+  });
+  it('a pull request that merged its base in, with its own commit checked out: the newer base its event names', () => {
+    const { checkout, eventOf, moved, again } = history();
+    assert.deepEqual(onPull(engineReport(MIXED), { workspace: checkout('again', 'refs/heads/pushed-again', 0), event: eventOf('again.json', moved, again) }).base, [moved]);
+  });
+  // Each of these was given a base, and the engine then calls an old or a self-made flaw "older": the gate passed.
+  it('no base for a commit this event is not about: the base branch itself, an old run on a newer branch, a merge the author made', () => {
+    const { checkout, eventOf, moved, head } = history();
+    const cases = {
+      'the base branch, which would be compared with itself': ['refs/heads/main', eventOf('on-base.json', moved, head)],
+      'the base branch, and an event that names an older base': ['refs/heads/main', history().event],
+      'an old run started again after the branch moved': ['refs/heads/pushed-again', history().event],
+      "the author's own merge, whose first parent is the author's commit": ['refs/heads/pulled', history().event],
+    };
+    for (const [i, [name, [ref, event]]] of Object.entries(cases).entries()) {
+      const r = onPull(unlabelled([MIXED[0]]), { workspace: checkout(`not-this-${i}`, ref, 0), event });
+      assert.deepEqual(r.base, [null], name);
+      assert.equal(r.count, '1', name);
+      assert.match(r.annotations[0], /^::warning::Achilles did not compare .* Use `actions\/checkout` without `ref:`\./, name);
+    }
+  });
+  it('no base when the base already holds the commit, or when the event names no head commit', () => {
+    const { checkout, eventOf, moved, opened } = history();
+    const held = onPull(unlabelled([MIXED[0]]), { workspace: checkout('held', 'refs/heads/main', 0), event: eventOf('held.json', moved, moved) });
+    assert.deepEqual([held.base, held.count], [[null], '1']);
+    assert.match(held.summary, /The base already holds the commit checked out, so there is nothing to compare it with\./);
+    const headless = onPull(unlabelled([MIXED[0]]), { event: eventOf('headless.json', opened, undefined) });
+    assert.deepEqual([headless.base, headless.count], [[null], '1']);
+    assert.match(headless.summary, /The event names no head commit\./);
   });
   it('stands beside --fix', () => {
     const [args] = onPull(engineReport(MIXED), { env: { CREDDA_FIX: 'true' } }).ran;
@@ -1086,8 +1126,8 @@ describe('compare-with-base: a comparison that could not run', () => {
     says(r, /The engine was given the base commit and wrote no comparison\. This is an Achilles failure\./);
     assert.equal(r.count, '3');
   });
-  it('a directory that is not a checkout, and a checkout that shares no commit with the base', () => {
-    const { root, git } = history();
+  it('a directory that is not a checkout, a checkout of something else, and a fork that does not hold the base', () => {
+    const { root, git, moved, head, eventOf, branch } = history();
     const bare = join(root, 'no-git');
     mkdirSync(bare, { recursive: true });
     says(onPull(unlabelled(MIXED), { workspace: bare }), /git could not read the checkout: `fatal: not a git repository.*`\. Check that `actions\/checkout` ran/);
@@ -1095,7 +1135,10 @@ describe('compare-with-base: a comparison that could not run', () => {
     mkdirSync(other, { recursive: true });
     git(other, 'init', '-q');
     git(other, 'commit', '-q', '--allow-empty', '-m', 'x');
-    says(onPull(unlabelled(MIXED), { workspace: other }), /The checkout shares no commit with the base `[0-9a-f]{12}`\./);
+    says(onPull(unlabelled(MIXED), { workspace: other }), /The commit checked out is not the head of this pull request, or GitHub's merge of it\./);
+    const fork = onPull(unlabelled(MIXED), { workspace: branch, event: eventOf('fork.json', moved, head) });
+    says(fork, /The checkout does not hold the base `[0-9a-f]{12}`\. Use `actions\/checkout` with `fetch-depth: 0`, and without `repository:` and `ref:`\./);
+    assert.equal(fork.count, '3');
   });
 });
 
