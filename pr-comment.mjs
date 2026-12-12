@@ -12,6 +12,10 @@
 //   * Only PROVEN findings are listed. A clean run with no earlier comment
 //     posts nothing. A clean run with an earlier comment edits it to say the
 //     earlier findings no longer prove.
+//   * Only the job that proved a finding may say it no longer proves. Two jobs of
+//     one commit, such as the legs of a matrix, write the same comment, and a job
+//     that found nothing says nothing about what another one proved. The comment
+//     keeps, per job, what it proved and on which commit (`credda:jobs`).
 //   * It never fails the job. One attempt per request, a 10 s timeout, no
 //     redirects. Every failure is one line, and nothing here throws.
 //
@@ -20,6 +24,8 @@
 //
 // Everything here is a function of values plus a `fetch` handed in, so
 // .github/pr-comment.test.mjs runs it against a fake GitHub API.
+
+import { createHash } from 'node:crypto';
 
 import { aboutAnother, findingFacts, groupByIdentity, IDENTITY, legacyCommentFingerprint, sharedText } from './finding-identity.mjs';
 import { codeSpan, findingPackage, nothingProvenText, oneLine, packageWords, partialReach, plain, reachWarning, securityClaims, siteText } from './findings.mjs';
@@ -94,12 +100,112 @@ function ranClean(result, cls) {
   return probes.length > 0 && probes.every((p) => p.verdict === 'CLEAN');
 }
 
+/* ------------------------------ which job said it ------------------------------ */
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+const jobKey = (...parts) => sha256(JSON.stringify(parts)).slice(0, 12);
+
+/**
+ * Which job this is, out of the variables GitHub sets on every step, so run.mjs
+ * passes nothing. `key` is the workflow file, the job id, this step and the matrix
+ * values. `run` is the run and its attempt: a job writes once in one.
+ *
+ * GitHub gives a step no variable for the matrix. action.yml can pass it as
+ * CREDDA_JOB_MATRIX, `toJSON(matrix)`. Without it the legs of a matrix look like
+ * one job, so `alone` is false and nothing here says that a finding is gone for
+ * good. `base` is the key this job has without its matrix values.
+ */
+export function jobFrom(env) {
+  const get = (name) => String(env[name] ?? '').trim();
+  const said = get('CREDDA_JOB_MATRIX');
+  const matrix = said === 'null' || said === '{}' ? '' : said;
+  let values = [];
+  try {
+    values = Object.values(JSON.parse(matrix)).filter((v) => ['string', 'number', 'boolean'].includes(typeof v));
+  } catch {
+    // Not a matrix, or not one this can read. The key still holds its text.
+  }
+  const id = get('GITHUB_JOB');
+  const parts = [get('GITHUB_WORKFLOW_REF').split('@')[0] || get('GITHUB_WORKFLOW'), id, get('GITHUB_ACTION')];
+  const name = [get('GITHUB_WORKFLOW'), id].filter((v) => v !== '').join(' / ');
+  return {
+    key: jobKey(...parts, matrix),
+    base: jobKey(...parts, ''),
+    name: oneLine(`${name}${values.length > 0 ? ` (${values.join(', ')})` : ''}`).slice(0, 100),
+    alone: said !== '',
+    run: id === '' ? '' : `${get('GITHUB_RUN_ID')}.${get('GITHUB_RUN_ATTEMPT')}`,
+  };
+}
+
+/** The key of what a comment holds that names no job: one written before this file kept them. */
+const UNNAMED = '';
+
+/**
+ * What an earlier comment says each job proved: key to `{ name, run, sha, total,
+ * shared, proven, gone }`. `proven` is fingerprint to count, `gone` is fingerprint
+ * to `{ clean, sure, sha }`: whether the check ran clean, whether the job that said
+ * so is known to be the one that had proven it, and on which commit.
+ */
+export function readJobs(body) {
+  const jobs = new Map();
+  const line = /^<!-- credda:jobs (\{.*\}) -->$/m.exec(String(body ?? ''))?.[1];
+  let said = null;
+  try {
+    said = line === undefined ? null : JSON.parse(line);
+  } catch {
+    said = null;
+  }
+  if (said === null) {
+    const { proven, gone } = readHidden(body);
+    if (proven.length + gone.length > 0) {
+      jobs.set(UNNAMED, { name: '', run: '', sha: '', total: 0, shared: true, proven: new Map(proven.map((fp) => [fp, 1])), gone: new Map(gone.map((fp) => [fp, { clean: false, sure: false, sha: '' }])) });
+    }
+    return jobs;
+  }
+  const fps = (o) => Object.entries(o ?? {}).filter(([fp]) => IDENTITY.test(fp));
+  const commit = (v) => (/^[0-9a-f]{40}$/.test(String(v)) ? String(v) : '');
+  const count = (v) => (Number.isInteger(v) && v > 0 ? v : 1);
+  for (const [key, j] of Object.entries(said)) {
+    if (j === null || typeof j !== 'object') continue;
+    jobs.set(key, {
+      name: oneLine(j.name).slice(0, 100),
+      run: String(j.run ?? ''),
+      sha: commit(j.sha),
+      total: count(j.total),
+      shared: j.shared === true,
+      proven: new Map(fps(j.proven).map(([fp, n]) => [fp, count(n)])),
+      gone: new Map(fps(j.gone).map(([fp, g]) => [fp, { clean: g?.clean === true, sure: g?.sure === true, sha: commit(g?.sha) }])),
+    });
+  }
+  return jobs;
+}
+
+/** The hidden line readJobs reads. `-`, `<` and `>` are written as escapes, so no job name can end the HTML comment. */
+function jobsLine(jobs) {
+  const some = (map) => Object.fromEntries([...map].slice(0, MAX_REMEMBERED));
+  const all = Object.fromEntries([...jobs].map(([key, j]) => [key, { ...j, proven: some(j.proven), gone: some(j.gone) }]));
+  return `<!-- credda:jobs ${JSON.stringify(all).replace(/[-<>]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`)} -->`;
+}
+
+/** "job `CI / scan (18)` on commit `aaaaaaa`", for at most five jobs. */
+function byJobs(jobs) {
+  const named = jobs.slice(0, 5).map((j) => `${j.name ? `job ${codeSpan(j.name)}` : 'a job'}${j.sha ? ` on commit \`${j.sha.slice(0, 7)}\`` : ''}`);
+  return `${named.join(', ')}${jobs.length > 5 ? ` and ${jobs.length - 5} more` : ''}`;
+}
+
+/** An entry another job wrote, as the earlier comment shows it, without the line that says which jobs proved it. Null when it was past the listed limit. */
+function writtenEntry(earlier, fp) {
+  const block = String(earlier ?? '').split('\n\n').find((b) => b.split('\n')[1] === `  Fingerprint \`${fp}\`.`);
+  return block === undefined ? null : block.split('\n').filter((l) => !l.startsWith(BY));
+}
+const BY = '  Proven by ';
+
 /** One finding that was proven before and is not proven now: both commits, and whether it was really tested again. */
-function goneLine(fp, was, result, headSha) {
-  const on = headSha ? `commit \`${headSha.slice(0, 7)}\`` : 'this run';
+function goneLine(fp, was, { clean, sure, sha }) {
+  const on = sha ? `commit \`${sha.slice(0, 7)}\`` : 'this run';
   const before = was ? `**${was.cls}** (\`${fp}\`) was proven on ${was.sha ? `commit \`${was.sha.slice(0, 7)}\`` : 'an earlier commit'}.` : `\`${fp}\` was proven on an earlier commit.`;
-  if (was && ranClean(result, was.cls)) return `- ${before} On ${on} every ${was.cls} check ran and none proved it.`;
-  return `- ${before} On ${on} it was not proven, but its check did not run to a clean result, so this does not show it is fixed.`;
+  if (!was || !clean) return `- ${before} On ${on} it was not proven, but its check did not run to a clean result, so this does not show it is fixed.`;
+  return `- ${before} On ${on} every ${was.cls} check ran and none proved it.${sure ? '' : ' The job that proved it before may not be the one that ran now, so this does not show it is fixed.'}`;
 }
 
 const hiddenLine = (name, fps) => `<!-- credda:${name}${fps.slice(0, MAX_REMEMBERED).map((f) => ` ${f}`).join('')} -->`;
@@ -135,53 +241,117 @@ function entryLines({ fingerprint, findings }, result) {
 
 /**
  * The comment body, or null when there is nothing to say: no proven finding
- * and no earlier comment. `earlier` is the earlier comment's body, or null.
+ * and no earlier comment. `earlier` is the earlier comment's body, or null. It is
+ * returned as it is when this job has nothing to add to what other jobs wrote.
+ * `job` is jobFrom's answer.
  */
-export function commentBody({ result, earlier, runUrl, headSha, repository = '' }) {
+export function commentBody({ result, earlier, runUrl, headSha = '', repository = '', job = jobFrom({}) }) {
   const entries = provenEntries(result, repository);
-  const now = entries.map((e) => e.fingerprint);
   if (entries.length === 0 && earlier === null) return null;
-  const before = earlier === null ? { proven: [], gone: [] } : readHidden(earlier);
+  const jobs = readJobs(earlier);
+  const run = job.run || runUrl;
+  const own = jobs.get(job.key);
+  // A job writes once in a run. What is here under this job's key from this same run was written by another copy of it.
+  const beside = own !== undefined && own.run === run;
+  // What names no job, or this job before its matrix values were known. The first job to come takes it over, unsure.
+  const adopted = [UNNAMED, job.base].filter((key) => key !== job.key && jobs.has(key)).map((key) => jobs.get(key));
+  if (entries.length === 0 && adopted.length === 0 && (own === undefined || (beside && (own.shared || !job.alone)))) return earlier;
+
+  const now = new Map(entries.map((e) => [e.fingerprint, e.findings.length]));
+  const was = readWas(earlier);
+  for (const e of entries) was.set(e.fingerprint, { cls: String(e.findings[0].class), sha: headSha });
   // A comment written before finding-identity.mjs carries older values. One that a finding of this run had then is
-  // that finding, listed above under its new value, so it is not gone, unless the old comment named another export or
+  // that finding, listed under its new value, so it is not gone, unless the old comment named another export or
   // pattern beside it. Any other value is remembered as it was written.
   const saidOf = (fp) => String(earlier ?? '').split(`\`${fp}\``)[1]?.split('\n\n')[0];
-  const listed = new Set(now);
+  const renamed = new Set();
   for (const f of entries.flatMap((e) => e.findings)) {
     const old = legacyCommentFingerprint(f, result);
-    if (!aboutAnother(saidOf(old), findingFacts(f, result))) listed.add(old);
+    if (!aboutAnother(saidOf(old), findingFacts(f, result))) renamed.add(old);
   }
-  const gone = [...new Set([...before.proven, ...before.gone])].filter((f) => !listed.has(f));
+
+  const record = { name: job.name, run, sha: headSha, total: entries.reduce((n, e) => n + e.findings.length, 0), shared: own?.shared ?? false, proven: now, gone: new Map() };
+  const missed = (fp, sure) => {
+    if (!now.has(fp) && !renamed.has(fp)) record.gone.set(fp, { clean: ranClean(result, was.get(fp)?.cls), sure, sha: headSha });
+  };
+  for (const j of adopted) for (const fp of [...j.proven.keys(), ...j.gone.keys()]) missed(fp, false);
+  if (beside) {
+    record.shared = true;
+    record.total = Math.max(record.total, own.total);
+    record.proven = new Map([...now, ...[...own.proven].map(([fp, n]) => [fp, Math.max(n, now.get(fp) ?? 0)])]);
+    for (const [fp, g] of own.gone) record.gone.set(fp, g);
+  } else if (own !== undefined) {
+    for (const fp of own.proven.keys()) missed(fp, job.alone && !own.shared);
+    for (const [fp, g] of own.gone) missed(fp, g.sure);
+  }
+  jobs.delete(UNNAMED);
+  jobs.delete(job.base);
+  jobs.set(job.key, record);
+
+  // A finding is proven while any job's last word is that it is, and gone only when no job says so.
+  const proven = new Map([...now.keys()].map((fp) => [fp, { count: 0, by: [] }]));
+  for (const j of jobs.values()) {
+    for (const [fp, n] of j.proven) {
+      const p = proven.get(fp) ?? { count: 0, by: [] };
+      proven.set(fp, { count: Math.max(p.count, n), by: [...p.by, j] });
+    }
+  }
+  const gone = new Map();
+  for (const [key, j] of jobs) {
+    for (const [fp, g] of j.gone) {
+      if (proven.has(fp)) j.gone.delete(fp);
+      else gone.set(fp, gone.has(fp) ? { ...g, clean: g.clean && gone.get(fp).clean, sure: g.sure && gone.get(fp).sure } : g);
+    }
+    if (j.proven.size + j.gone.size === 0) jobs.delete(key);
+  }
+
   const commit = headSha ? ` The pull request's head was \`${headSha.slice(0, 7)}\` when this run started.` : '';
-  const where = `The full report is on the job summary of [this run](${runUrl}).`;
-  const was = earlier === null ? new Map() : readWas(earlier);
-  for (const e of entries) was.set(e.fingerprint, { cls: String(e.findings[0].class), sha: headSha ?? '' });
-  const remembered = [...now, ...gone].slice(0, MAX_REMEMBERED).flatMap((fp) => {
+  const where = jobs.size > 1
+    ? `Each job's full report is on its own job summary. The last one to write here was in [this run](${runUrl}).`
+    : `The full report is on the job summary of [this run](${runUrl}).`;
+  const remembered = [...proven.keys(), ...gone.keys()].slice(0, MAX_REMEMBERED).flatMap((fp) => {
     const w = was.get(fp);
     return w && /^[A-Z][A-Z0-9_]{0,63}$/.test(w.cls) ? [`<!-- credda:was ${fp} ${w.cls}${w.sha ? ` ${w.sha}` : ''} -->`] : [];
   });
-  const goneLines = gone.slice(0, MAX_LISTED).map((fp) => goneLine(fp, was.get(fp), result, headSha));
-  if (gone.length > MAX_LISTED) goneLines.push(`- and ${gone.length - MAX_LISTED} more.`);
-  const retested = gone.length > 0 && gone.every((fp) => was.has(fp) && ranClean(result, was.get(fp).cls));
-  const lines = [MARKER, hiddenLine('proven', now), hiddenLine('gone', gone), ...remembered, ''];
-  if (entries.length > 0) {
-    const n = (result.findings ?? []).length;
+  const goneLines = [...gone].slice(0, MAX_LISTED).map(([fp, g]) => goneLine(fp, was.get(fp), g));
+  if (gone.size > MAX_LISTED) goneLines.push(`- and ${gone.size - MAX_LISTED} more.`);
+  const lines = [MARKER, hiddenLine('proven', [...proven.keys()]), hiddenLine('gone', [...gone.keys()]), ...remembered, jobsLine(jobs), ''];
+  if (proven.size > 0) {
+    const counted = [...proven.values()].reduce((n, p) => n + p.count, 0);
+    // A job remembers a limited number of fingerprints, and its own total is never cut.
+    const n = Math.max(counted, ...[...jobs.values()].filter((j) => j.proven.size > 0).map((j) => j.total));
     lines.push(`### Achilles security: ${plural(n, 'proven finding')}`, '');
     lines.push('Each finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.', '');
-    for (const e of entries.slice(0, MAX_LISTED)) lines.push(...entryLines(e, result), '');
-    if (entries.length > MAX_LISTED) {
-      // The job summary lists findings, not these fingerprints, so the rest are counted as findings.
-      const rest = entries.slice(MAX_LISTED).reduce((n, e) => n + e.findings.length, 0);
-      lines.push(`${plural(rest, 'more proven finding')} ${rest === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
+    let listed = 0;
+    for (const [fp, p] of [...proven].slice(0, MAX_LISTED)) {
+      const entry = entries.find((e) => e.fingerprint === fp);
+      const text = entry === undefined ? writtenEntry(earlier, fp) : entryLines(entry, result);
+      if (text === null) continue;
+      if (jobs.size > 1 || entry === undefined) {
+        const old = headSha !== '' && p.by.every((j) => j.sha !== headSha);
+        text.splice(2, 0, `${BY}${byJobs(p.by)}.${old ? ` No job has proven it again on commit \`${headSha.slice(0, 7)}\` yet. If that job no longer runs, delete this comment and run Achilles again.` : ''}`);
+      }
+      lines.push(...text, '');
+      listed += p.count;
     }
-    if (gone.length > 0) {
+    if (n > listed) {
+      // The job summary lists findings, not these fingerprints, so the rest are counted as findings.
+      lines.push(`${plural(n - listed, 'more proven finding')} ${n - listed === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
+    }
+    if (gone.size > 0) {
       lines.push('No longer proven on this run:', '', ...goneLines, '');
       // A finding in code this run did not exercise was not tested, so its absence is not a fix.
       if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run,** so a finding no longer proven may not have been tested. The job summary says what was not exercised.', '');
     }
   } else {
-    lines.push(retested ? '### Achilles security: the earlier findings no longer prove' : '### Achilles security: nothing proven on this run, and the earlier findings were not all tested again', '');
-    lines.push(...(gone.length > 0 ? goneLines : ['An earlier run listed findings here. On this run no exploit proved them again.']), '');
+    const all = [...gone];
+    const retested = all.length > 0 && all.every(([fp, g]) => was.has(fp) && g.clean);
+    const heading = !retested
+      ? 'nothing proven on this run, and the earlier findings were not all tested again'
+      : all.every(([, g]) => g.sure)
+        ? 'the earlier findings no longer prove'
+        : 'nothing proven on this run, and the earlier findings may belong to another job';
+    lines.push(`### Achilles security: ${heading}`, '', ...goneLines, '');
     const warning = reachWarning(result);
     if (warning !== null) lines.push(`**${warning.lead}** ${warning.why}`, '');
     else if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run.** The job summary says what.', '');
@@ -236,7 +406,7 @@ function refused(what, r) {
  * Returns `{ action, line }`: action is 'posted', 'updated', 'unchanged',
  * 'none' (nothing to say) or 'failed'. Never throws.
  */
-export async function syncSecurityComment({ fetch, apiUrl, token, repository, number, result, runUrl, headSha = '', timeoutMs = TIMEOUT_MS }) {
+export async function syncSecurityComment({ fetch, apiUrl, token, repository, number, result, runUrl, headSha = '', job = jobFrom(process.env), timeoutMs = TIMEOUT_MS }) {
   try {
     if (!token) return { action: 'failed', line: 'The pull request comment was not posted: no GitHub token reached this step. This run is unaffected.' };
     if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(String(repository))) return { action: 'failed', line: 'The pull request comment was not posted: GITHUB_REPOSITORY is not owner/name. This run is unaffected.' };
@@ -266,10 +436,13 @@ export async function syncSecurityComment({ fetch, apiUrl, token, repository, nu
       if (r.json.length < 100) break;
     }
 
-    const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha, repository });
+    const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha, repository, job });
     if (body === null) return { action: 'none', line: 'No exploit proved a finding and there is no earlier Achilles comment, so nothing was posted on the pull request.' };
     if (earlier !== null) {
-      if (earlier.body === body) return { action: 'unchanged', line: 'The Achilles comment on the pull request already says this.' };
+      if (earlier.body === body) {
+        const others = provenEntries(result, repository).length === 0 && readHidden(body).proven.length > 0;
+        return { action: 'unchanged', line: others ? 'This job proved nothing. The Achilles comment on the pull request holds what another job proved, so it was left as it is.' : 'The Achilles comment on the pull request already says this.' };
+      }
       const r = await call(fetch, `${api}/repos/${repository}/issues/comments/${earlier.id}`, { ...opts, method: 'PATCH', body: { body } });
       if (r.status !== 200) return { action: 'failed', line: refused('updated', r) };
       return { action: 'updated', line: `Updated the Achilles comment on pull request #${number}.` };

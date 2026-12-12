@@ -17,7 +17,7 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { findingFacts, findingIdentity, legacyCommentFingerprint } from '../finding-identity.mjs';
-import { commentBody as writeComment, MARKER, prCommentPlan, readHidden, syncSecurityComment } from '../pr-comment.mjs';
+import { commentBody as writeComment, jobFrom, MARKER, prCommentPlan, readHidden, syncSecurityComment } from '../pr-comment.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -28,7 +28,11 @@ after(() => {
 const RUN = 'https://github.com/acme/widgets/actions/runs/7';
 const SHA = 'a'.repeat(40);
 const REPO = 'acme/widgets';
-const commentBody = (args) => writeComment({ repository: REPO, ...args });
+/** A job as GitHub describes it to a step, in its own run unless a run is given. `matrix: undefined` is a manifest that does not pass it. */
+let runs = 0;
+const jobOf = ({ id = 'scan', matrix = 'null', run = String((runs += 1)), attempt = '1', step = '__achilleshq_action' } = {}) =>
+  jobFrom({ GITHUB_JOB: id, GITHUB_WORKFLOW: 'CI', GITHUB_WORKFLOW_REF: `${REPO}/.github/workflows/ci.yml@refs/pull/12/merge`, GITHUB_ACTION: step, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, ...(matrix === null ? {} : { CREDDA_JOB_MATRIX: matrix }) });
+const commentBody = (args) => writeComment({ repository: REPO, job: jobOf(), ...args });
 const securityFingerprint = (finding, result) => findingIdentity(REPO, findingFacts(finding, result));
 const fixture = (path) => JSON.parse(readFileSync(new URL(`./fixtures/${path}`, import.meta.url), 'utf8'));
 
@@ -85,7 +89,7 @@ function fakeGitHub({ comments = [], status = {}, viewer = null } = {}) {
 }
 
 const sync = (gh, result, extra = {}) =>
-  syncSecurityComment({ fetch: gh.fetch, apiUrl: 'https://api.github.test', token: 'ghs_secret_token', repository: 'acme/widgets', number: 12, result, runUrl: RUN, headSha: SHA, ...extra });
+  syncSecurityComment({ fetch: gh.fetch, apiUrl: 'https://api.github.test', token: 'ghs_secret_token', repository: 'acme/widgets', number: 12, result, runUrl: RUN, headSha: SHA, job: jobOf(), ...extra });
 
 describe('the fingerprint in the comment', () => {
   it('is the same when the finding moves to another line', () => {
@@ -479,6 +483,142 @@ describe('a comment written before finding-identity.mjs', () => {
     const body = commentBody({ result: report([polluted('merge')]), earlier: filed.flat.comment, runUrl: RUN, headSha: 'b'.repeat(40) });
     assert.deepEqual(readHidden(body).gone, readHidden(filed.flat.comment).proven);
     assert.match(body, /No longer proven on this run:/);
+  });
+});
+
+/* --------------------------- several jobs, one comment --------------------------- */
+
+describe('jobs that share one comment', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  const clean = report([]);
+  const X = report([regex(10)]);
+  const heading = (gh) => /^### .*$/m.exec(gh.comments[0].body)[0];
+  const proves = (gh, finding, result = clean) => readHidden(gh.comments[0].body).proven.includes(securityFingerprint(finding, result));
+  const ALL_CLEAR = /no longer prove|none proved it\.(?! The job)/;
+  /** Two jobs, as two rows of `needs`-free jobs, two legs of a matrix the manifest passes, and two legs it does not. */
+  const pairs = {
+    'two jobs': [{ id: 'node' }, { id: 'browser' }],
+    'two matrix legs, matrix known': [{ matrix: '{\n  "node": 18\n}' }, { matrix: '{\n  "node": 20\n}' }],
+    'two matrix legs, matrix not passed': [{ matrix: null }, { matrix: null }],
+  };
+
+  for (const [name, [one, two]] of Object.entries(pairs)) {
+    it(`${name}: a clean job does not take back what the other proved on the same commit`, async () => {
+      for (const order of [[one, two], [two, one]]) {
+        const gh = fakeGitHub();
+        for (const j of order) await sync(gh, j === one ? X : clean, { job: jobOf({ ...j, run: 'r1' }) });
+        assert.equal(gh.comments.length, 1);
+        assert.equal(heading(gh), '### Achilles security: 1 proven finding');
+        assert.ok(proves(gh, regex(10)));
+        assert.doesNotMatch(gh.comments[0].body, ALL_CLEAR);
+      }
+    });
+
+    it(`${name}: nor on the next commit, whichever comes first, and not even when the other never reports`, async () => {
+      for (const order of [[one, two], [two, one], [two]]) {
+        const gh = fakeGitHub();
+        for (const j of [one, two]) await sync(gh, j === one ? X : clean, { job: jobOf({ ...j, run: 'r1' }), headSha: A });
+        for (const j of order) {
+          await sync(gh, j === one ? X : clean, { job: jobOf({ ...j, run: 'r2' }), headSha: B });
+          assert.doesNotMatch(gh.comments[0].body, ALL_CLEAR);
+        }
+        if (order.includes(one)) {
+          assert.equal(heading(gh), '### Achilles security: 1 proven finding');
+          assert.ok(proves(gh, regex(10)));
+        }
+      }
+    });
+  }
+
+  it('the job that proved it is the one that says it no longer proves', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ id: 'node', run: 'r1' }), headSha: A });
+    await sync(gh, report([fuzzed]), { job: jobOf({ id: 'browser', run: 'r1' }), headSha: A });
+    assert.equal(heading(gh), '### Achilles security: 2 proven findings');
+    await sync(gh, clean, { job: jobOf({ id: 'node', run: 'r2' }), headSha: B });
+    assert.equal(heading(gh), '### Achilles security: 1 proven finding');
+    assert.match(gh.comments[0].body, /No longer proven on this run:\n\n- \*\*REGEX_BLOWUP\*\* \(`creddafp[0-9a-f]{20}`\) was proven on commit `aaaaaaa`\. On commit `bbbbbbb` every REGEX_BLOWUP check ran and none proved it\.\n/);
+    assert.match(gh.comments[0].body, / {2}Proven by job `CI \/ browser` on commit `aaaaaaa`\. No job has proven it again on commit `bbbbbbb` yet\./);
+    const pollution = { ...clean, probes: [...clean.probes, { id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION', verdict: 'CLEAN' }] };
+    await sync(gh, pollution, { job: jobOf({ id: 'browser', run: 'r2' }), headSha: B });
+    assert.equal(heading(gh), '### Achilles security: the earlier findings no longer prove');
+    assert.equal((gh.comments[0].body.match(/none proved it\./g) ?? []).length, 2);
+  });
+
+  it('a finding two jobs prove is one entry that names both, and stays while one of them proves it', async () => {
+    const gh = fakeGitHub();
+    const leg = (node, run) => jobOf({ matrix: JSON.stringify({ node }), run });
+    await sync(gh, X, { job: leg(18, 'r1'), headSha: A });
+    await sync(gh, X, { job: leg(20, 'r1'), headSha: A });
+    assert.equal(heading(gh), '### Achilles security: 1 proven finding');
+    assert.equal((gh.comments[0].body.match(/\*\*REGEX_BLOWUP\*\*/g) ?? []).length, 1);
+    assert.match(gh.comments[0].body, / {2}Proven by job `CI \/ scan \(18\)` on commit `aaaaaaa`, job `CI \/ scan \(20\)` on commit `aaaaaaa`\.\n/);
+    await sync(gh, clean, { job: leg(18, 'r2'), headSha: B });
+    assert.equal(heading(gh), '### Achilles security: 1 proven finding');
+    assert.ok(proves(gh, regex(10)));
+    assert.doesNotMatch(gh.comments[0].body, ALL_CLEAR);
+  });
+
+  it('keeps the words of an entry another job wrote, and lists it once however often it is rewritten', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ id: 'node', run: 'r1' }) });
+    const entry = /- \*\*REGEX_BLOWUP\*\*[^\n]*\n[^\n]*\n[^\n]*/.exec(gh.comments[0].body)[0];
+    for (let i = 0; i < 4; i += 1) await sync(gh, report([fuzzed]), { job: jobOf({ id: 'browser' }) });
+    assert.equal(gh.comments[0].body.replace(/^ {2}Proven by .*\n/gm, '').split(entry).length, 2);
+    assert.equal((gh.comments[0].body.match(/ {2}Proven by job `CI \/ node`/g) ?? []).length, 1);
+  });
+
+  it('one job alone, known to be no matrix, reads as before: no job is named', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { headSha: A });
+    assert.doesNotMatch(gh.comments[0].body, /Proven by job/);
+    await sync(gh, clean, { headSha: B });
+    assert.equal(heading(gh), '### Achilles security: the earlier findings no longer prove');
+  });
+
+  it('when the manifest does not pass the matrix, a clean run says what it does not know', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ matrix: null }), headSha: A });
+    await sync(gh, clean, { job: jobOf({ matrix: null }), headSha: B });
+    assert.equal(heading(gh), '### Achilles security: nothing proven on this run, and the earlier findings may belong to another job');
+    assert.match(gh.comments[0].body, /none proved it\. The job that proved it before may not be the one that ran now, so this does not show it is fixed\./);
+  });
+
+  it('the first run that knows its matrix takes over what it wrote before it did', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ matrix: null }), headSha: A });
+    await sync(gh, X, { job: jobOf({ matrix: '{"node":18}' }), headSha: B });
+    assert.equal(heading(gh), '### Achilles security: 1 proven finding');
+    assert.doesNotMatch(gh.comments[0].body, /has not|No job has proven it again/);
+  });
+
+  it('a second attempt of the same run is a new answer from the same job', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ run: 'r1', attempt: '1' }) });
+    await sync(gh, clean, { job: jobOf({ run: 'r1', attempt: '2' }) });
+    assert.equal(heading(gh), '### Achilles security: the earlier findings no longer prove');
+  });
+
+  it('a clean job leaves the comment of another job as it is, and the log says so', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ id: 'node' }) });
+    const r = await sync(gh, clean, { job: jobOf({ id: 'browser' }) });
+    assert.equal(r.action, 'unchanged');
+    assert.match(r.line, /^This job proved nothing\. The Achilles comment on the pull request holds what another job proved/);
+    assert.deepEqual(gh.requests.map((q) => q.method), ['GET', 'POST', 'GET']);
+  });
+
+  it('a job or matrix name cannot close the hidden line or form markup', async () => {
+    const gh = fakeGitHub();
+    const evil = jobFrom({ GITHUB_JOB: 'x', GITHUB_WORKFLOW: 'a --> <b>`[x](https://evil.test)', CREDDA_JOB_MATRIX: '{"v":"--> <!-- credda:proven csec-1111111111111111 -->"}', GITHUB_RUN_ID: '1' });
+    await sync(gh, X, { job: evil });
+    await sync(gh, report([fuzzed]), { job: jobOf() });
+    const body = gh.comments[0].body;
+    assert.equal(readHidden(body).proven.length, 2);
+    const hidden = /^<!-- credda:jobs (.*) -->$/m.exec(body)[1];
+    assert.doesNotMatch(hidden, /[-<>]/);
+    assert.equal(JSON.parse(hidden)[evil.key].name, evil.name);
   });
 });
 
