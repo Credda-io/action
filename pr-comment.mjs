@@ -83,11 +83,19 @@ export function provenEntries(result, repository) {
   return groupByIdentity(repository, Array.isArray(result?.findings) ? result.findings : [], (f) => findingFacts(f, result));
 }
 
+/**
+ * The lines of a comment. A person who edits one in the browser leaves \r\n ends.
+ * Only \n ends a line: `^` and `$` with the m flag also match at U+2028, which a
+ * file name in the comment can hold, so a hidden line is matched against a whole line.
+ */
+const linesOf = (body) => String(body ?? '').split(/\r?\n/);
+const matched = (body, re) => linesOf(body).map((line) => re.exec(line)).filter((m) => m !== null);
+
 /** The fingerprints in a comment's hidden lines: `proven` this comment listed and `gone` it said no longer prove. */
 export function readHidden(body) {
   const read = (name) => {
-    const m = String(body ?? '').match(new RegExp(`^<!-- credda:${name}((?: [a-z0-9-]+)*) -->$`, 'm'));
-    return m ? m[1].trim().split(' ').filter((t) => IDENTITY.test(t)) : [];
+    const [m] = matched(body, new RegExp(`^<!-- credda:${name}((?: [a-z0-9-]+)*) -->$`));
+    return m === undefined ? [] : m[1].trim().split(' ').filter((t) => IDENTITY.test(t));
   };
   return { proven: read('proven'), gone: read('gone') };
 }
@@ -99,7 +107,7 @@ export function readHidden(body) {
  */
 export function readWas(body) {
   const was = new Map();
-  for (const m of String(body ?? '').matchAll(/^<!-- credda:was ([a-z0-9-]+) ([A-Z][A-Z0-9_]{0,63})(?: ([0-9a-f]{40}))?(?: ([0-9a-f]{12}|fuzz))?(?: v([0-9][0-9A-Za-z.-]{0,60}))? -->$/gm)) {
+  for (const m of matched(body, /^<!-- credda:was ([a-z0-9-]+) ([A-Z][A-Z0-9_]{0,63})(?: ([0-9a-f]{40}))?(?: ([0-9a-f]{12}|fuzz))?(?: v([0-9][0-9A-Za-z.-]{0,60}))? -->$/)) {
     if (IDENTITY.test(m[1])) was.set(m[1], { cls: m[2], sha: m[3] ?? '', check: m[4] ?? '', engine: m[5] ?? '' });
   }
   return was;
@@ -174,7 +182,7 @@ const UNNAMED = '';
  */
 export function readJobs(body) {
   const jobs = new Map();
-  const line = /^<!-- credda:jobs (\{.*\}) -->$/m.exec(String(body ?? ''))?.[1];
+  const line = matched(body, /^<!-- credda:jobs (\{.*\}) -->$/)[0]?.[1];
   let said = null;
   try {
     said = line === undefined ? null : JSON.parse(line);
@@ -221,7 +229,7 @@ function byJobs(jobs) {
 
 /** An entry another job wrote, as the earlier comment shows it, without the line that says which jobs proved it. Null when it was past the listed limit. */
 function writtenEntry(earlier, fp) {
-  const block = String(earlier ?? '').split('\n\n').find((b) => b.split('\n')[1] === `  Fingerprint \`${fp}\`.`);
+  const block = linesOf(earlier).join('\n').split('\n\n').find((b) => b.split('\n')[1] === `  Fingerprint \`${fp}\`.`);
   return block === undefined ? null : block.split('\n').filter((l) => !l.startsWith(BY));
 }
 const BY = '  Proven by ';
@@ -302,7 +310,7 @@ export function commentBody({ result, earlier, runUrl, headSha = '', repository 
   // A comment written before finding-identity.mjs carries older values. One that a finding of this run had then is
   // that finding, listed under its new value, so it is not gone, unless the old comment named another export or
   // pattern beside it. Any other value is remembered as it was written.
-  const saidOf = (fp) => String(earlier ?? '').split(`\`${fp}\``)[1]?.split('\n\n')[0];
+  const saidOf = (fp) => linesOf(earlier).join('\n').split(`\`${fp}\``)[1]?.split('\n\n')[0];
   const renamed = new Set();
   for (const f of entries.flatMap((e) => e.findings)) {
     const old = legacyCommentFingerprint(f, result);

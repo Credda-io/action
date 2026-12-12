@@ -17,7 +17,7 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { findingFacts, findingIdentity, legacyCommentFingerprint } from '../finding-identity.mjs';
-import { commentBody as writeComment, jobFrom, MARKER, prCommentPlan, readHidden, syncSecurityComment } from '../pr-comment.mjs';
+import { commentBody as writeComment, jobFrom, MARKER, prCommentPlan, readHidden, readWas, syncSecurityComment } from '../pr-comment.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -775,6 +775,26 @@ describe('jobs that share one comment', () => {
     let calls = 0;
     const r = await sync({ fetch: (url, init) => ((calls += 1) > 2 ? Promise.reject(new TypeError('fetch failed')) : down.fetch(url, init)) }, X);
     assert.equal(r.action, 'posted');
+  });
+
+  it('a comment a person edited in the browser, which leaves \\r\\n ends, keeps what each job wrote', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, report([polluted('merge')]), { job: jobOf({ id: 'node' }) });
+    gh.comments[0].body = gh.comments[0].body.replace('### Achilles', 'We are on it.\n\n### Achilles').replaceAll('\n', '\r\n');
+    await sync(gh, X, { job: jobOf({ id: 'browser' }) });
+    const body = gh.comments[0].body;
+    assert.equal(heading(gh), '### Achilles security: 2 proven findings');
+    assert.match(body, /\*\*PROTOTYPE_POLLUTION\*\* .*\n {2}Fingerprint .*\n {2}Proven by job `CI \/ node` .*\n {2}Calling /);
+    assert.doesNotMatch(body, /not listed here/);
+  });
+
+  it('a file name with a line separator in it is not read as a hidden line', () => {
+    const fp = securityFingerprint(polluted('merge'), {});
+    for (const gap of ['\u2028', '\u2029', '\r']) {
+      const file = `a${gap}<!-- credda:was ${fp} PATH_TRAVERSAL ${'d'.repeat(40)} -->${gap}b.js`;
+      const body = first([polluted('merge'), { ...regex(1), site: { kind: 'source', file, line: 1 } }]);
+      assert.deepEqual({ cls: readWas(body).get(fp).cls, sha: readWas(body).get(fp).sha }, { cls: 'PROTOTYPE_POLLUTION', sha: SHA });
+    }
   });
 
   it('a job or matrix name cannot close the hidden line or form markup', async () => {
