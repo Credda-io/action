@@ -132,12 +132,19 @@ export function isSlackWebhook(url) {
  * customer's job, and the only way to have that structurally is for the whole
  * body to be inside a `catch` that returns. One request, no retry, bounded by
  * `timeoutMs`. What comes back is one line for the log: what was sent and to
- * where, or the status or error that stopped it.
+ * which host, or the status or error that stopped it. The host and never the
+ * address: the path of a webhook is its secret, and a log can be public.
  *
  * @param {{ url: string, facts: Facts, fetch: typeof globalThis.fetch, timeoutMs?: number }} input
  * @returns {Promise<{ sent: boolean, line: string }>}
  */
 export async function sendNotification({ url, facts, fetch, timeoutMs = 10_000 }) {
+  let host;
+  try {
+    host = new URL(url).host;
+  } catch {
+    return { sent: false, line: 'Notification was not delivered: notify-url is not a URL. It must start with https://. This run is unaffected.' };
+  }
   const slack = isSlackWebhook(url);
   const body = slack ? { text: notificationSentence(facts) } : notificationBody(facts);
   try {
@@ -150,15 +157,16 @@ export async function sendNotification({ url, facts, fetch, timeoutMs = 10_000 }
     if (!response.ok) {
       return {
         sent: false,
-        line: `Notification was not delivered: ${url} answered ${String(response.status)}. This run is unaffected.`,
+        line: `Notification was not delivered: ${host} answered ${String(response.status)}. This run is unaffected.`,
       };
     }
     return {
       sent: true,
-      line: `Notification sent to ${url}${slack ? ' as Slack text' : ''}.`,
+      line: `Notification sent to ${host}${slack ? ' as Slack text' : ''}.`,
     };
   } catch (error) {
-    const said = error instanceof Error ? error.message : String(error);
-    return { sent: false, line: `Notification was not delivered: ${said}. This run is unaffected.` };
+    const code = error?.cause?.code;
+    const said = `${error instanceof Error ? error.message : String(error)}${typeof code === 'string' ? `, ${code}` : ''}`;
+    return { sent: false, line: `Notification was not delivered: ${said.split(url).join(host)}. This run is unaffected.` };
   }
 }
