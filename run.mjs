@@ -154,6 +154,29 @@ function output(name, value) {
   appendFileSync(env('GITHUB_OUTPUT'), `${name}=${value}\n`, 'utf8');
 }
 
+/** An input as it is named in a warning: one line, quoted, short. */
+const asTyped = (value) => (String(value).trim() === '' ? 'blank' : JSON.stringify(oneLine(String(value).trim()).slice(0, 40)));
+
+/**
+ * An on/off input. `True` is true, as it is in a workflow expression. Anything else that is neither true nor
+ * false (`yes`, `on`, `1`) stays off and is named, so a feature somebody asked for is never off in silence.
+ */
+function onOff(value, input) {
+  const said = String(value).trim().toLowerCase();
+  if (said !== 'true' && said !== 'false') {
+    console.log(`::warning::The \`${input}\` input is ${asTyped(value)}, which is neither true nor false, so it is off. Write 'true' to turn it on.`);
+  }
+  return said === 'true';
+}
+
+/** The `comment` input. A value it does not know posts nothing: a comment nobody wanted cannot be taken back. */
+function commentInput(value) {
+  const said = String(value).trim().toLowerCase();
+  if (said === 'true' || said === 'always' || said === 'false') return said;
+  console.log(`::warning::The \`comment\` input is ${asTyped(value)}, which is not true, always or false, so nothing is posted. The job summary has the full text.`);
+  return 'false';
+}
+
 const startedAt = Date.now();
 
 const actionRoot = resolve(env('CREDDA_ACTION_ROOT'));
@@ -202,7 +225,9 @@ const maxDiscoverFiles = env('CREDDA_MAX_FILES', '4000');
 const maxCandidates = (() => {
   const raw = env('CREDDA_MAX_CANDIDATES', '3');
   const n = /^[0-9]+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
-  return Number.isInteger(n) && n > 0 ? n : 3;
+  if (Number.isInteger(n) && n > 0) return n;
+  if (mode === 'sweep') console.log(`::warning::The \`max-candidates\` input is ${asTyped(raw)}, which is not a whole number above 0, so 3 is used.`);
+  return 3;
 })();
 
 // The engine. A single prebuilt ESM file with its own createRequire shim, with
@@ -679,7 +704,7 @@ async function investigate() {
    * step later. Both halves are now one boolean, and the step below reads it
    * rather than re-deciding.
    */
-  const commentMode = env('CREDDA_COMMENT', 'true');
+  const commentMode = commentInput(env('CREDDA_COMMENT', 'true'));
   const willComment = commentMode !== 'false' && (commentMode === 'always' || established);
 
   const report = credda(['report', result.investigationId, '--markdown'], ['ignore', 'pipe', 'inherit']);
@@ -733,7 +758,7 @@ ${readFileSync(reportFile, 'utf8')}
    * `decideDelivery` lives in `delivery.mjs` because it is a pure function of
    * two values and therefore the one part of this that a test can hold.
    */
-  const openPullRequest = env('CREDDA_OPEN_PULL_REQUEST', 'false').trim() === 'true';
+  const openPullRequest = onOff(env('CREDDA_OPEN_PULL_REQUEST', 'false'), 'open-pull-request');
   const decision = decideDelivery({ enabled: openPullRequest, result });
 
   let patchFile = '';
@@ -888,7 +913,7 @@ async function triage() {
    * comment that does not exist, and inventing one would be inventing the
    * generic disclaimer this whole product refuses to post.
    */
-  const commentMode = env('CREDDA_COMMENT', 'true');
+  const commentMode = commentInput(env('CREDDA_COMMENT', 'true'));
   const willComment = commentMode !== 'false' && spoke && entitled;
 
   let commentFile = '';
@@ -1137,7 +1162,7 @@ async function security() {
   // `fix: true` adds --fix: the customer's own model writes a patch per proven
   // class and the check-fix gates judge it. The engine never changes the
   // checkout, and the scan's exit code is the same with or without it.
-  const fix = env('CREDDA_FIX', 'false').trim() === 'true';
+  const fix = onOff(env('CREDDA_FIX', 'false'), 'fix');
   // With --fix the engine prints decline reasons a model wrote, so its output
   // cannot issue workflow commands, exactly as investigate brackets its own.
   const guard = `credda-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
@@ -1213,7 +1238,7 @@ async function security() {
       : baseBranch === ''
         ? 'this run did not scan a branch, so there is no branch to propose against.'
         : '';
-    const openPullRequest = env('CREDDA_OPEN_PULL_REQUEST', 'false').trim() === 'true';
+    const openPullRequest = onOff(env('CREDDA_OPEN_PULL_REQUEST', 'false'), 'open-pull-request');
     const patchDir = join(work, 'security-fixes');
     fixed = deliverSecurityFixes({
       result, outDir: out, patchDir, workspace, repository: env('GITHUB_REPOSITORY'), baseBranch, baseRefusal, openPullRequest, runUrl,
@@ -1232,7 +1257,7 @@ async function security() {
   // findings, or none. Off by default. Never on a fork's pull request, where the
   // token is read-only. A refused post is a warning and never fails the job.
   const plan = prCommentPlan({
-    enabled: env('CREDDA_PR_COMMENT', 'false').trim() === 'true',
+    enabled: onOff(env('CREDDA_PR_COMMENT', 'false'), 'pr-comment'),
     eventName: process.env['GITHUB_EVENT_NAME'] ?? '',
     event,
   });
@@ -1267,7 +1292,7 @@ async function security() {
   // could not exercise the code uploads nothing: its empty file would close alerts nobody tested again.
   const notExercised = reachWarning(result) !== null;
   output('sarif-upload', existsSync(sarif) && !notExercised ? 'true' : 'false');
-  if (notExercised && env('CREDDA_UPLOAD_SARIF', 'false').trim().toLowerCase() === 'true') {
+  if (onOff(process.env['CREDDA_UPLOAD_SARIF'] ?? 'false', 'upload-sarif') && notExercised) {
     writeSummary('**Code scanning was not updated.** This run did not exercise your code, and an empty upload would let GitHub mark earlier alerts as fixed. They stay as they were.\n\n');
   }
   // Counted off the engine's own status; empty when `fix` is off.
@@ -1282,7 +1307,7 @@ async function security() {
   // `keep-report`: the engine's own files in a directory of their own, for the
   // caller's actions/upload-artifact step. Nothing is uploaded from here.
   let kept = '';
-  if (env('CREDDA_KEEP_REPORT', 'false').trim() === 'true') {
+  if (onOff(env('CREDDA_KEEP_REPORT', 'false'), 'keep-report')) {
     kept = join(work, 'security-report');
     rmSync(kept, { recursive: true, force: true });
     mkdirSync(kept, { recursive: true });
@@ -1414,7 +1439,7 @@ if (mode === 'triage') {
     work,
     maxFiles: maxDiscoverFiles,
     maxCandidates,
-    openPullRequest: env('CREDDA_OPEN_PULL_REQUEST', 'false').trim() === 'true',
+    openPullRequest: onOff(env('CREDDA_OPEN_PULL_REQUEST', 'false'), 'open-pull-request'),
     output,
     writeSummary,
     runUrl,

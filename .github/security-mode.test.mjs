@@ -635,3 +635,41 @@ describe('a comment or pull request body GitHub would refuse for its length', ()
     assert.equal(readFileSync(r.outputs['body-path'], 'utf8'), readFileSync(r.outputs['report-path'], 'utf8'));
   });
 });
+
+describe('an input that is blank, misspelt or of the wrong type', () => {
+  const posts = (comment) => runMode('investigate', `${INVESTIGATED} ${REPORTS}`, { CREDDA_COMMENT: comment });
+  it('comment: no, off and a typo post nothing and say so; True and FALSE are read as written', () => {
+    for (const v of ['no', 'off', 'flase']) {
+      const r = posts(v);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.outputs['should-post'], 'false', v);
+      assert.ok(r.annotations.includes(`::warning::The \`comment\` input is "${v}", which is not true, always or false, so nothing is posted. The job summary has the full text.`), r.stdout);
+    }
+    for (const [v, post] of [['', 'true'], ['true', 'true'], ['True', 'true'], ['always', 'true'], ['FALSE', 'false'], ['false', 'false']]) {
+      const r = posts(v);
+      assert.equal(r.outputs['should-post'], post, v);
+      assert.deepEqual(r.annotations, [], v);
+    }
+  });
+  it('an on/off input: True is on, yes is off and named, blank is the default', () => {
+    const kept = (v) => runMode('security', writeReport(CLEAN_REPORT), { CREDDA_KEEP_REPORT: v });
+    assert.notEqual(kept('True').outputs['security-report-path'], '');
+    const yes = kept('yes');
+    assert.equal(yes.outputs['security-report-path'], '');
+    assert.match(yes.annotations.join('\n'), /^::warning::The `keep-report` input is "yes", which is neither true nor false, so it is off\./m);
+    assert.deepEqual(kept('').annotations, []);
+  });
+  it('upload-sarif: blank switches the upload off, and says so', () => {
+    assert.match(runMode('security', writeReport(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: '' }).annotations.join('\n'), /The `upload-sarif` input is blank, which is neither true nor false, so it is off\./);
+  });
+  it('a value with a line break cannot write a second workflow command', () => {
+    const r = runMode('security', writeReport(CLEAN_REPORT), { CREDDA_KEEP_REPORT: 'x\n::error::forged' });
+    assert.ok(!r.stdout.split('\n').some((l) => l.startsWith('::error::forged')), r.stdout);
+  });
+  it('max-candidates: 0 and a word fall back to 3, and say so', () => {
+    for (const v of ['0', 'two', '-1']) {
+      assert.match(runMode('sweep', finishedEvent({}), { CREDDA_MAX_CANDIDATES: v }).annotations.join('\n'), new RegExp(`The \`max-candidates\` input is "${v}", which is not a whole number above 0, so 3 is used\\.`));
+    }
+    assert.deepEqual(runMode('sweep', finishedEvent({}), { CREDDA_MAX_CANDIDATES: '5' }).annotations, []);
+  });
+});
