@@ -17,7 +17,7 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { findingFacts, findingIdentity, legacyCommentFingerprint } from '../finding-identity.mjs';
-import { commentBody as writeComment, jobFrom, MARKER, prCommentPlan, readHidden, readWas, syncSecurityComment } from '../pr-comment.mjs';
+import { commentBody as writeComment, jobFrom, MARKER, prCommentPlan, readHidden, readJobs, readWas, syncSecurityComment } from '../pr-comment.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -775,6 +775,77 @@ describe('jobs that share one comment', () => {
     let calls = 0;
     const r = await sync({ fetch: (url, init) => ((calls += 1) > 2 ? Promise.reject(new TypeError('fetch failed')) : down.fetch(url, init)) }, X);
     assert.equal(r.action, 'posted');
+  });
+
+  /** Puts back what the comment held before this job's write, as a job that read it earlier does, for the first `times` writes. */
+  const overwriting = (gh, times) => {
+    let left = times;
+    return {
+      fetch: async (url, init = {}) => {
+        const before = init.method === 'PATCH' ? gh.comments[0].body : null;
+        const answer = await gh.fetch(url, init);
+        if (before !== null && (left -= 1) >= 0) gh.comments[0].body = before;
+        return answer;
+      },
+    };
+  };
+
+  it('keeps trying while many other jobs write over it, and says so when it could not', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, report([fuzzed]), { job: jobOf({ id: 'zero' }) });
+    const r = await sync(overwriting(gh, 6), X, { job: jobOf({ id: 'one' }) });
+    assert.equal(r.action, 'updated');
+    assert.ok(proves(gh, regex(10)) && proves(gh, fuzzed));
+    const never = fakeGitHub();
+    await sync(never, report([fuzzed]), { job: jobOf({ id: 'zero' }) });
+    const lost = await sync(overwriting(never, Infinity), X, { job: jobOf({ id: 'one' }) });
+    assert.equal(lost.action, 'failed');
+    assert.match(lost.line, /^Other jobs wrote over the Achilles comment .* it may not list what this job proved\. The job summary does\. This run is unaffected\.$/);
+  });
+
+  it('a comment deleted while this job was writing is posted again', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ run: '1' }) });
+    let deleted = false;
+    const r = await sync({
+      fetch: (url, init = {}) => {
+        if (init.method === 'PATCH' && !deleted) {
+          deleted = true;
+          gh.comments = [];
+        }
+        return gh.fetch(url, init);
+      },
+    }, report([regex(10), fuzzed]), { job: jobOf({ run: '2' }) });
+    assert.equal(r.action, 'posted', r.line);
+    assert.equal(gh.comments.length, 1);
+    assert.equal(heading(gh), '### Achilles security: 2 proven findings');
+  });
+
+  it('one answer that did not come, or a 502, is tried once more and never makes two comments', async () => {
+    const down = { drop: () => Promise.reject(new TypeError('fetch failed')), 502: () => new Response('<html>Bad gateway</html>', { status: 502 }) };
+    for (const fail of Object.values(down)) {
+      for (const method of ['GET', 'POST', 'PATCH']) {
+        for (const arrived of [false, true]) {
+          const gh = fakeGitHub();
+          if (method === 'PATCH') await sync(gh, report([polluted('old')]), { job: jobOf({ run: '1' }) });
+          let left = 1;
+          const flaky = async (url, init = {}) => {
+            if ((init.method ?? 'GET') !== method || (left -= 1) < 0) return gh.fetch(url, init);
+            // The write can have arrived although its answer did not.
+            if (arrived) await gh.fetch(url, init);
+            return fail();
+          };
+          const r = await sync({ fetch: flaky }, X, { job: jobOf({ run: '2' }) });
+          assert.equal(r.action, method === 'PATCH' ? 'updated' : 'posted', `${method}: ${r.line}`);
+          assert.equal(gh.comments.length, 1);
+          assert.ok(proves(gh, regex(10)));
+          assert.equal(readJobs(gh.comments[0].body).get(jobOf().key).shared, false, 'its own write is not taken for another job');
+        }
+      }
+      const gone = await sync({ fetch: fail }, X);
+      assert.equal(gone.action, 'failed');
+      assert.match(gone.line, /This run is unaffected\.$/);
+    }
   });
 
   it('a comment a person edited in the browser, which leaves \\r\\n ends, keeps what each job wrote', async () => {
