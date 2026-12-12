@@ -17,7 +17,8 @@
 //     that found nothing says nothing about what another one proved. The comment
 //     keeps, per job, what it proved and on which commit (`credda:jobs`).
 //   * It never fails the job. One attempt per request, a 10 s timeout, no
-//     redirects. Every failure is one line, and nothing here throws.
+//     redirects. Every failure is one line, and nothing here throws. After a write
+//     it looks once more, in case another job wrote at the same moment.
 //
 // The token is never in a returned line: only status codes and this file's own
 // words are.
@@ -34,6 +35,10 @@ import { codeSpan, findingPackage, nothingProvenText, oneLine, packageWords, par
 export const MARKER = '<!-- credda:security -->';
 
 const TIMEOUT_MS = 10_000;
+/** How long to wait, at least, before looking again for what another job wrote at the same moment. Twice this at most. */
+const SETTLE_MS = 1_000;
+/** The most times the comment is read and written in one run. */
+const MAX_ROUNDS = 4;
 /** The most comment pages read: 10 pages of 100. */
 const MAX_PAGES = 10;
 /** The most fingerprints listed in full. The rest are counted and left on the job summary. */
@@ -402,55 +407,95 @@ function refused(what, r) {
 }
 
 /**
+ * The oldest Achilles comment on the pull request: the marker on its first line,
+ * written by a bot or by this token's own user. The token's user is asked for only
+ * when a marker comment by a person exists; GITHUB_TOKEN cannot answer it, and need
+ * not. Returns `{ comment }` (null when there is none) or `{ failed }`, a line.
+ */
+async function findComment(fetch, api, where, opts, viewer) {
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const r = await call(fetch, `${api}/repos/${where}/comments?per_page=100&page=${page}`, opts);
+    if (r.status !== 200 || !Array.isArray(r.json)) return { failed: refused('read', r) };
+    for (const c of r.json) {
+      if (typeof c?.body !== 'string' || !c.body.startsWith(MARKER) || !Number.isInteger(c?.id)) continue;
+      if (c.user?.type !== 'Bot') {
+        if (viewer.login === undefined) {
+          const me = await call(fetch, `${api}/user`, opts);
+          viewer.login = me.status === 200 && typeof me.json?.login === 'string' ? me.json.login : null;
+        }
+        if (viewer.login === null || c.user?.login !== viewer.login) continue;
+      }
+      return { comment: c };
+    }
+    if (r.json.length < 100) break;
+  }
+  return { comment: null };
+}
+
+/**
  * Posts, edits or leaves alone Credda's one comment on a pull request.
  * Returns `{ action, line }`: action is 'posted', 'updated', 'unchanged',
  * 'none' (nothing to say) or 'failed'. Never throws.
+ *
+ * GitHub has no way to edit a comment only if nobody else did. Two jobs that end at
+ * the same moment can each post one, or write over what the other just wrote. So
+ * after a write this waits `settleMs`, reads again and, when this job's own record is
+ * not in the oldest comment, writes it there too. A comment this call posted beside
+ * an older one is deleted once its findings are in that one.
  */
-export async function syncSecurityComment({ fetch, apiUrl, token, repository, number, result, runUrl, headSha = '', job = jobFrom(process.env), timeoutMs = TIMEOUT_MS }) {
+export async function syncSecurityComment({ fetch, apiUrl, token, repository, number, result, runUrl, headSha = '', job = jobFrom(process.env), timeoutMs = TIMEOUT_MS, settleMs = SETTLE_MS + Math.random() * SETTLE_MS }) {
   try {
     if (!token) return { action: 'failed', line: 'The pull request comment was not posted: no GitHub token reached this step. This run is unaffected.' };
     if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(String(repository))) return { action: 'failed', line: 'The pull request comment was not posted: GITHUB_REPOSITORY is not owner/name. This run is unaffected.' };
     const api = String(apiUrl || 'https://api.github.com').replace(/\/+$/, '');
     const opts = { token, timeoutMs };
+    const where = `${repository}/issues/${number}`;
+    const viewer = {};
+    const mine = provenEntries(result, repository);
+    let posted = null;
+    let done = null;
 
-    // Find the earlier comment: the marker on its first line, written by a bot or
-    // by this token's own user. The token's user is asked for only when a marker
-    // comment by a person exists; GITHUB_TOKEN cannot answer it, and need not.
-    let earlier = null;
-    let viewer;
-    for (let page = 1; page <= MAX_PAGES && earlier === null; page += 1) {
-      const r = await call(fetch, `${api}/repos/${repository}/issues/${number}/comments?per_page=100&page=${page}`, opts);
-      if (r.status !== 200 || !Array.isArray(r.json)) return { action: 'failed', line: refused('read', r) };
-      for (const c of r.json) {
-        if (typeof c?.body !== 'string' || !c.body.startsWith(MARKER) || !Number.isInteger(c?.id)) continue;
-        if (c.user?.type !== 'Bot') {
-          if (viewer === undefined) {
-            const me = await call(fetch, `${api}/user`, opts);
-            viewer = me.status === 200 && typeof me.json?.login === 'string' ? me.json.login : null;
-          }
-          if (viewer === null || c.user?.login !== viewer) continue;
-        }
-        earlier = c;
-        break;
+    for (let round = 0; round < MAX_ROUNDS; round += 1) {
+      if (round > 0) await new Promise((wake) => setTimeout(wake, settleMs));
+      const found = await findComment(fetch, api, where, opts, viewer);
+      // What was written stands. Only the look after it failed.
+      if (found.failed !== undefined) return done ?? { action: 'failed', line: found.failed };
+      const earlier = found.comment;
+      if (done !== null && earlier !== null && holds(earlier.body, job, runUrl, mine)) {
+        if (posted !== null && posted !== earlier.id) await call(fetch, `${api}/repos/${repository}/issues/comments/${posted}`, { ...opts, method: 'DELETE' });
+        return done;
       }
-      if (r.json.length < 100) break;
-    }
 
-    const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha, repository, job });
-    if (body === null) return { action: 'none', line: 'No exploit proved a finding and there is no earlier Achilles comment, so nothing was posted on the pull request.' };
-    if (earlier !== null) {
+      const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha, repository, job });
+      if (body === null) return { action: 'none', line: 'No exploit proved a finding and there is no earlier Achilles comment, so nothing was posted on the pull request.' };
+      if (earlier === null) {
+        // Posted a moment ago and not listed yet. Posting again would make two.
+        if (posted !== null) return done;
+        const r = await call(fetch, `${api}/repos/${where}/comments`, { ...opts, method: 'POST', body: { body } });
+        if (r.status !== 201) return { action: 'failed', line: refused('posted', r) };
+        posted = r.json?.id ?? null;
+        done = { action: 'posted', line: `Posted the Achilles comment on pull request #${number}.` };
+        continue;
+      }
       if (earlier.body === body) {
-        const others = provenEntries(result, repository).length === 0 && readHidden(body).proven.length > 0;
+        if (done !== null) return done;
+        const others = mine.length === 0 && readHidden(body).proven.length > 0;
         return { action: 'unchanged', line: others ? 'This job proved nothing. The Achilles comment on the pull request holds what another job proved, so it was left as it is.' : 'The Achilles comment on the pull request already says this.' };
       }
       const r = await call(fetch, `${api}/repos/${repository}/issues/comments/${earlier.id}`, { ...opts, method: 'PATCH', body: { body } });
-      if (r.status !== 200) return { action: 'failed', line: refused('updated', r) };
-      return { action: 'updated', line: `Updated the Achilles comment on pull request #${number}.` };
+      if (r.status !== 200) return done ?? { action: 'failed', line: refused('updated', r) };
+      done = { action: 'updated', line: `Updated the Achilles comment on pull request #${number}.` };
     }
-    const r = await call(fetch, `${api}/repos/${repository}/issues/${number}/comments`, { ...opts, method: 'POST', body: { body } });
-    if (r.status !== 201) return { action: 'failed', line: refused('posted', r) };
-    return { action: 'posted', line: `Posted the Achilles comment on pull request #${number}.` };
+    return done;
   } catch (error) {
     return { action: 'failed', line: `The pull request comment was not posted: ${oneLine(error?.name ?? 'Error')}. This run is unaffected.` };
   }
+}
+
+/** Whether a comment holds what this job wrote in this run: its record, with every finding it proved. */
+function holds(body, job, runUrl, entries) {
+  const j = readJobs(body).get(job.key);
+  // A job with nothing proven and nothing gone keeps no record, and has nothing to lose.
+  if (j === undefined) return entries.length === 0;
+  return j.run === (job.run || runUrl) && entries.slice(0, MAX_REMEMBERED).every((e) => j.proven.has(e.fingerprint));
 }

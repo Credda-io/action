@@ -59,7 +59,7 @@ const report = (findings) => ({ schemaVersion: 1, engineVersion: '0.1.30', insta
 /** The GitHub API, in memory: list, create and edit issue comments, and GET /user. */
 function fakeGitHub({ comments = [], status = {}, viewer = null } = {}) {
   const state = { comments: comments.map((c) => ({ ...c })), requests: [], nextId: 100 };
-  const reply = (code, json) => new Response(json === undefined ? '' : JSON.stringify(json), { status: code });
+  const reply = (code, json) => new Response(json === undefined ? null : JSON.stringify(json), { status: code });
   state.fetch = async (url, init = {}) => {
     const u = new URL(url);
     const method = init.method ?? 'GET';
@@ -83,13 +83,17 @@ function fakeGitHub({ comments = [], status = {}, viewer = null } = {}) {
       c.body = JSON.parse(init.body).body;
       return reply(200, c);
     }
+    if (method === 'DELETE' && edit) {
+      state.comments = state.comments.filter((x) => x.id !== Number(edit[1]));
+      return reply(204);
+    }
     return reply(404, { message: 'Not Found' });
   };
   return state;
 }
 
 const sync = (gh, result, extra = {}) =>
-  syncSecurityComment({ fetch: gh.fetch, apiUrl: 'https://api.github.test', token: 'ghs_secret_token', repository: 'acme/widgets', number: 12, result, runUrl: RUN, headSha: SHA, job: jobOf(), ...extra });
+  syncSecurityComment({ fetch: gh.fetch, apiUrl: 'https://api.github.test', token: 'ghs_secret_token', repository: 'acme/widgets', number: 12, result, runUrl: RUN, headSha: SHA, job: jobOf(), settleMs: 0, ...extra });
 
 describe('the fingerprint in the comment', () => {
   it('is the same when the finding moves to another line', () => {
@@ -606,7 +610,58 @@ describe('jobs that share one comment', () => {
     const r = await sync(gh, clean, { job: jobOf({ id: 'browser' }) });
     assert.equal(r.action, 'unchanged');
     assert.match(r.line, /^This job proved nothing\. The Achilles comment on the pull request holds what another job proved/);
+    assert.deepEqual(gh.requests.map((q) => q.method), ['GET', 'POST', 'GET', 'GET'], 'the second job only read');
+  });
+
+  /** Holds each job's first request back until every job has made one, so all of them read before any of them writes. */
+  const together = async (gh, calls) => {
+    let waiting = 0;
+    let go;
+    const all = new Promise((open) => { go = open; });
+    return Promise.all(calls.map(([result, extra]) => {
+      let first = true;
+      const fetch = async (url, init) => {
+        const answer = await gh.fetch(url, init);
+        if (first) {
+          first = false;
+          waiting += 1;
+          if (waiting === calls.length) go();
+          await all;
+        }
+        return answer;
+      };
+      return sync({ fetch }, result, extra);
+    }));
+  };
+
+  it('jobs that post at the same moment end with one comment that holds them all', async () => {
+    const gh = fakeGitHub();
+    const ids = ['one', 'two', 'three'];
+    const findings = [regex(10), fuzzed, { ...regex(10), site: { kind: 'source', file: 'src/other.js', line: 1 } }];
+    const said = await together(gh, ids.map((id, i) => [report([findings[i]]), { job: jobOf({ id, run: 'r1' }) }]));
+    assert.ok(said.every((r) => r.action === 'posted' || r.action === 'updated'), JSON.stringify(said));
+    assert.equal(gh.comments.length, 1);
+    assert.equal(heading(gh), '### Achilles security: 3 proven findings');
+    for (const f of findings) assert.ok(proves(gh, f));
+  });
+
+  it('a job whose words were written over puts them back', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, report([polluted('old')]), { job: jobOf({ id: 'zero', run: 'r0' }) });
+    await together(gh, [[X, { job: jobOf({ id: 'one', run: 'r1' }) }], [report([fuzzed]), { job: jobOf({ id: 'two', run: 'r1' }) }]]);
+    assert.equal(gh.comments.length, 1);
+    for (const f of [regex(10), fuzzed, polluted('old')]) assert.ok(proves(gh, f));
+  });
+
+  it('looks once after a write, and stops there when nothing was lost', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X);
     assert.deepEqual(gh.requests.map((q) => q.method), ['GET', 'POST', 'GET']);
+    // A look that fails does not turn a comment that was posted into a failure.
+    const down = fakeGitHub();
+    let calls = 0;
+    const r = await sync({ fetch: (url, init) => ((calls += 1) > 2 ? Promise.reject(new TypeError('fetch failed')) : down.fetch(url, init)) }, X);
+    assert.equal(r.action, 'posted');
   });
 
   it('a job or matrix name cannot close the hidden line or form markup', async () => {
