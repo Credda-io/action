@@ -490,3 +490,29 @@ describe('an engine that did not finish', () => {
     });
   }
 });
+
+const finishedEvent = (extra) => `console.log(JSON.stringify(${JSON.stringify({ type: 'discovery.finished', filesRead: 40, filesUnread: 0, truncated: false, executionGated: 0, ...extra })}));`;
+
+describe('discover says what it did not read', () => {
+  it('a walk that stopped at the cap is not reported as a whole repository with nothing in it', () => {
+    const r = runMode('discover', finishedEvent({ filesRead: 4000, truncated: true }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.summary, /\*\*This repository was not read in full\.\*\* Achilles read 4000 files\. In a large repository, a higher `max-files` reads more\./);
+  });
+  it('files it could not open are counted', () => {
+    assert.match(runMode('discover', finishedEvent({ filesUnread: 3, truncated: true })).summary, /Achilles read 40 files and could not open 3\./);
+  });
+  it('no file read at all is a warning, and never "the shapes were not seen"', () => {
+    const r = runMode('discover', finishedEvent({ filesRead: 0 }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.annotations.join('\n'), /^::warning::Achilles read no source file, so it checked nothing\. This job is green, and it is not a pass\./);
+    assert.match(r.summary, /\*\*Achilles read no source file, so it checked nothing\.\*\*/);
+    assert.doesNotMatch(r.summary, /No candidate was written/);
+  });
+  it('a whole repository read says none of this', () => {
+    const r = runMode('discover', finishedEvent({}));
+    assert.deepEqual(r.annotations, []);
+    assert.doesNotMatch(r.summary, /not read in full|no source file/);
+    assert.match(r.summary, /No candidate was written/);
+  });
+});

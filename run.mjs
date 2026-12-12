@@ -130,6 +130,7 @@ import {
   siteText,
   summaryLead,
   unprovenSection,
+  unreadSource,
   workspaceReach,
 } from './findings.mjs';
 import { prCommentPlan, syncSecurityComment } from './pr-comment.mjs';
@@ -997,6 +998,9 @@ async function discover() {
   const proposed = candidates.filter((one) => one.standing !== 'STATED');
 
   writeSummary(discoverSummary(stated, proposed, finished));
+  if (unreadSource(finished).nothing) {
+    console.log('::warning::Achilles read no source file, so it checked nothing. This job is green, and it is not a pass. Check that actions/checkout ran before this action.');
+  }
 
   output('skipped', 'false');
   output('issue-number', '');
@@ -1031,8 +1035,10 @@ function discoverSummary(stated, proposed, finished) {
       'Nothing in this repository was executed.',
     '',
   );
+  const unread = unreadSource(finished);
+  lines.push(...unread.lines);
 
-  if (stated.length === 0 && proposed.length === 0) {
+  if (stated.length === 0 && proposed.length === 0 && !unread.nothing) {
     lines.push(
       'No candidate was written. That is not a statement that this repository has no defects, ' +
         'and it is not an audit -- it says the shapes Credda looks for were not seen in the files ' +

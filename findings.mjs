@@ -9,6 +9,28 @@ export const LINE_BREAK = /\r\n|\r|\n/;
 /** The first line of a text, cut at any line ending, so it cannot start a second line or a workflow command. */
 export const oneLine = (text) => String(text ?? '').split(LINE_BREAK)[0];
 
+/**
+ * What a discovery walk did not read, from the engine's `discovery.finished` event: `nothing` when it read no
+ * file at all, and `lines` for the job summary. A field the engine did not write says nothing.
+ */
+export function unreadSource(finished) {
+  const read = Number.isInteger(finished?.filesRead) ? finished.filesRead : null;
+  const unread = Number.isInteger(finished?.filesUnread) ? finished.filesUnread : 0;
+  const lines = [];
+  if (read === 0) {
+    lines.push('**Achilles read no source file, so it checked nothing.** Check that `actions/checkout` ran before this action, and that the repository holds source Achilles reads.', '');
+  }
+  // The engine sets `truncated` for a walk that hit its cap and for a file it could not open.
+  if (finished?.truncated === true || unread > 0) {
+    lines.push(
+      `**This repository was not read in full.**${read === null ? '' : ` Achilles read ${read} file${read === 1 ? '' : 's'}${unread > 0 ? ` and could not open ${unread}` : ''}.`} ` +
+        'In a large repository, a higher `max-files` reads more. This run says nothing about the files it did not read.',
+      '',
+    );
+  }
+  return { nothing: read === 0, lines };
+}
+
 /** Markdown text from the scanned repository: every ASCII punctuation mark escaped, so no link, image, HTML or markup forms. */
 export const markdownText = (text) => String(text).replace(/[!-/:-@[-`{-~]/g, '\\$&');
 
