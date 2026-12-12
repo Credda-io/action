@@ -222,7 +222,7 @@ const meteringBundle = join(engineRoot, 'bundle', 'metering.mjs');
 
 if (!existsSync(creddaBundle)) {
   console.error(
-    `The Credda engine is not at ${creddaBundle}. The step that downloads and verifies it should ` +
+    `The Achilles engine is not at ${creddaBundle}. The step that downloads and verifies it should ` +
       'have run before this one and should have failed loudly if it could not -- so reaching here ' +
       'means the action manifest is broken, not that a download failed silently. Nothing was run.',
   );
@@ -304,7 +304,7 @@ function credda(args, stdio, extraEnv = {}) {
 function die(message) {
   console.log(`::error::${oneLine(message)}`);
   console.error(message);
-  writeSummary(`### Credda did not finish\n\n${message}\n`);
+  writeSummary(`### Achilles did not finish\n\n${message}\n`);
   process.exit(1);
 }
 
@@ -326,7 +326,7 @@ function die(message) {
  */
 function skip(reason) {
   console.log(`Skipping: ${reason}`);
-  writeSummary(`Credda did not run on this event: ${reason}\n`);
+  writeSummary(`Achilles did not run on this event: ${reason}\n`);
   output('skipped', 'true');
   process.exit(0);
 }
@@ -554,7 +554,9 @@ async function investigate() {
   if (issue === undefined || !labelMatch.match) {
     skip(
       `event is ${issue === undefined ? 'not an issue event' : `labeled '${labelName ?? ''}'`}, ` +
-        `and this action runs on ${expectedLabels.length > 1 ? `these labels: ${expectedLabels.map((n) => `'${n}'`).join(', ')}` : `the '${primaryLabel}' label`}.`,
+        `and this action runs on ${expectedLabels.length > 1 ? `these labels: ${expectedLabels.map((n) => `'${n}'`).join(', ')}` : `the '${primaryLabel}' label`}.` +
+        // `mode` defaults to investigate, so a push workflow that leaves it out ends here, green, having tested nothing.
+        (issue === undefined ? " To test this repository's code on a push or a pull request, set `mode: security`." : ''),
     );
   }
 
@@ -1073,23 +1075,31 @@ async function security() {
   // With --fix the engine prints decline reasons a model wrote, so its output
   // cannot issue workflow commands, exactly as investigate brackets its own.
   const guard = `credda-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  // The engine prints nothing until it ends. Without this line the log looks hung.
+  console.log(
+    "Installing this repository's package in a container, then running the exploit probes and the fuzzer. " +
+      'The fuzzer has a 60-second budget for each package. Nothing more is printed until the end.',
+  );
   console.log(`::stop-commands::${guard}`);
   const ran = credda(['security', workspace, '--out', out, ...(fix ? ['--fix'] : [])], 'inherit', extraProbeEnv(extra.names));
   console.log(`::${guard}::`);
 
   if (ran.error !== undefined || ran.status === null) {
-    die(`Credda could not be started: ${ran.error?.message ?? 'unknown error'}`);
+    die(`Achilles could not be started: ${ran.error?.message ?? 'unknown error'}`);
   }
   const resultPath = join(out, 'security.json');
   if (ran.status !== 0 || !existsSync(resultPath)) {
-    die(`Credda security did not finish (exit ${ran.status}), so nothing is being reported.`);
+    die(
+      `Achilles security did not finish (exit ${ran.status}), so nothing is reported. This is not a result about your code. ` +
+        "The engine's own message is above this line in the log. On a self-hosted runner, check that Docker is running and that the runner's user may use it.",
+    );
   }
 
   let result;
   try {
     result = JSON.parse(readFileSync(resultPath, 'utf8'));
   } catch (error) {
-    die(`Credda security wrote a result that could not be read: ${error.message}`);
+    die(`Achilles security wrote a result that could not be read: ${error.message}`);
   }
   const { findings, probes, fuzzed } = securityCounts(result);
   const sarif = join(out, 'security.sarif');
@@ -1105,6 +1115,16 @@ async function security() {
   await meter(findings.length > 0 ? 'SECURITY_PROVEN' : 'SECURITY_NOTHING_PROVEN');
 
   writeSummary(securitySummary(findings, probes, fuzzed, result));
+  // The job is green either way, so these two endings get an annotation. It says where to read, and never changes the result.
+  const where = `Read the job summary: ${runUrl()}`;
+  if (findings.length > 0) {
+    const classes = [...new Set(findings.map((f) => classToken(f.class)))].join(', ');
+    console.log(`::warning::Achilles proved ${findings.length} finding${findings.length === 1 ? '' : 's'}: ${classes}. This job stays green. ${where}`);
+  } else if (reachWarning(result) !== null) {
+    console.log(`::warning::${reachWarning(result).lead} This job is green, and it is not a pass. ${where}`);
+  } else {
+    console.log(`Nothing was proven. ${where}`);
+  }
   if (extra.names.length > 0) {
     writeSummary(['### Extra probe classes', '', ...extraProbesLines(extra.names, result), '', ''].join('\n'));
   }
@@ -1307,6 +1327,5 @@ if (mode === 'triage') {
     runUrl,
   });
 } else {
-  console.error(`CREDDA_MODE is '${mode}'. It must be 'investigate', 'triage', 'discover', 'sweep' or 'security'.`);
-  process.exit(1);
+  die(`The \`mode\` input is '${oneLine(mode)}'. It must be 'security', 'discover', 'sweep', 'investigate' or 'triage'.`);
 }

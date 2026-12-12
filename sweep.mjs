@@ -14,7 +14,7 @@
 // WHY THE LOOP IS HERE AND NOT IN action.yml. A composite action cannot iterate
 // a step over an unknown number of candidates, and the number is only known
 // after discovery has run. So the loop is in this script, invoked from
-// `run.mjs`'s one `Run Credda` step, and it calls the shared delivery function
+// `run.mjs`'s one `Run Achilles` step, and it calls the shared delivery function
 // in-process. That is the reason `run.mjs`'s step is handed `GH_TOKEN` in sweep
 // mode: the pull requests are opened from here, not from the separate delivery
 // step, which sweep leaves switched off (`deliver` output stays `false`) so a

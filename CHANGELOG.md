@@ -37,6 +37,23 @@ Not on `@v1` yet.
   comment for `Credda security`. Outputs and the hidden `<!-- credda:security -->`
   marker are unchanged.
 
+### Changed: messages for a run that cannot start, and annotations for how it ended
+
+- **Before:** a job that could not fetch the engine left an empty job summary. A
+  missing `id-token: write` was answered with investigate mode's permissions in
+  every mode, and a pull request from a fork was told to add a permission it
+  already had. A security run printed nothing for the length of the run, and a
+  proven finding showed only on the job summary of a green job.
+- **Now:** each of these says what to change, on the annotation and on the job
+  summary. A refused private repository is shown the `license` line to add. A
+  push workflow with no `mode` is told to set `mode: security`. A proven finding,
+  or a run that could not exercise the code, is also a warning annotation. The job
+  result is the same as before in every case. The step names now say Achilles.
+- **Also:** this action no longer lets `setup-node` restore or save your npm cache
+  when your `package.json` has a `packageManager` field. It installs nothing.
+- **What to do:** nothing, unless a script of yours matches the step names *Fetch
+  and verify the Credda engine* or *Run Credda*.
+
 ## 2026-12-12: engine v0.1.31
 
 ### Changed: security mode reports PROVEN only when a separate witness run confirms it

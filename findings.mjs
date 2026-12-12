@@ -925,7 +925,7 @@ export function reachSection(result) {
   }
   const left = Array.isArray(result?.leftBehind) ? result.leftBehind : [];
   for (const dir of left.slice(0, MAX_FAILED)) {
-    items.push(`Achilles could not delete its temp directory ${name(oneLine(dir).slice(0, 300))}. It holds only Achilles's copy of the checkout. Delete it by hand.`);
+    items.push(`Achilles could not delete its temp directory ${name(oneLine(dir).slice(0, 300))}. It holds only a copy of the checkout. Delete it by hand.`);
   }
   if (left.length > MAX_FAILED) items.push(`${left.length - MAX_FAILED} more temp directories were left behind. security.json lists them.`);
   if (items.length === 0) items.push('security.json records nothing about what this run reached.');

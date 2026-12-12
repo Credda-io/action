@@ -22,6 +22,7 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { extraProbeEnv, extraProbesLines, parseExtraProbes } from '../findings.mjs';
+import { download } from '../launcher/fetch-engine.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -165,7 +166,7 @@ describe('run.mjs with extra-probes', () => {
     assert.equal(r.status, 1);
     assert.equal(r.engineSaw, null, 'the engine never started');
     assert.match(r.stdout, /^::error::extra-probes names "sqli", which is not a probe class this action knows\./m);
-    assert.match(r.summary, /Credda did not finish/);
+    assert.match(r.summary, /Achilles did not finish/);
   });
 });
 
@@ -320,5 +321,76 @@ describe('run.mjs security mode reports a metering receipt', () => {
     const r = runSecurity({ metering: client('ok'), meteringUrl: URL_, report: null });
     assert.notEqual(r.status, 0);
     assert.deepEqual(calls(r.root), []);
+  });
+});
+
+/*
+ * What a new user reads when the job cannot start. Each message says what to
+ * change on its first line, because that line is the annotation, and the same
+ * text goes to the job summary, which was empty for these runs before.
+ */
+describe('a run that cannot start says what to change', () => {
+  const launcher = (env, event) => {
+    const root = mkdtempSync(join(tmpdir(), 'credda-start-'));
+    roots.push(root);
+    const summary = join(root, 'summary.md');
+    writeFileSync(summary, '');
+    const eventPath = join(root, 'event.json');
+    writeFileSync(eventPath, JSON.stringify(event ?? {}));
+    const r = spawnSync(process.execPath, [join(ROOT, env.CREDDA_ENGINE_ROOT ? 'run.mjs' : 'launcher/fetch-engine.mjs')], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUNNER_TEMP: root, GITHUB_REPOSITORY: 'acme/widgets', GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: join(root, 'output'), GITHUB_EVENT_PATH: eventPath, ...env },
+    });
+    return { ...r, summary: readFileSync(summary, 'utf8') };
+  };
+
+  it('no id-token permission: the block for the mode, on the summary too', () => {
+    const r = launcher({ CREDDA_MODE: 'security' }, { pull_request: { head: { repo: { full_name: 'acme/widgets' } } } });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /^::error::This job needs `id-token: write`\. Add it under `permissions:` in the workflow/m);
+    assert.match(r.summary, /### Achilles did not start/);
+    assert.match(r.summary, /permissions:\n {6}contents: read\n {6}id-token: write\n {6}security-events: write/);
+    assert.doesNotMatch(r.summary, /issues: write/);
+    assert.match(launcher({ CREDDA_MODE: 'investigate' }).summary, /issues: write/);
+  });
+
+  it('a pull request from a fork is not told to add a permission it already has', () => {
+    const r = launcher({ CREDDA_MODE: 'security' }, { pull_request: { head: { repo: { full_name: 'stranger/widgets' } } } });
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /^::error::GitHub gives no OIDC token to a pull request from a fork/m);
+    assert.doesNotMatch(r.summary, /Add it under/);
+    assert.match(r.summary, /if: github\.event_name != 'pull_request'/);
+  });
+
+  it('402: how to pass the licence when none reached the job, and not when one did', async () => {
+    const message = 'This repository is private, and Credda needs a licence to run on a private repository.';
+    const fetchImpl = async () => ({ ok: false, status: 402, json: async () => ({ message, checkoutUrl: 'https://example.test/plans' }) });
+    const refusal = (licenseKey) => download({ endpoint: 'https://example.test', version: 'v0.1.31', licenseKey, token: 't', fetchImpl }).then(() => assert.fail('served'), (e) => e.message);
+    const none = await refusal('');
+    assert.equal(none.split('\n')[0], `Achilles could not start: ${message}`);
+    assert.ok(none.includes('license: ${{ secrets.CREDDA_LICENSE }}') && none.includes('https://example.test/plans'), none);
+    const refused = await refusal('some-key-value');
+    assert.match(refused, /A licence did reach this job/);
+    assert.doesNotMatch(refused, /some-key-value|secrets\.CREDDA_LICENSE/);
+  });
+
+  it('a push workflow that left out `mode` is told about security mode', () => {
+    const root = mkdtempSync(join(tmpdir(), 'credda-start-'));
+    roots.push(root);
+    mkdirSync(join(root, 'bundle'));
+    writeFileSync(join(root, 'bundle', 'reef.mjs'), '');
+    const r = launcher({ CREDDA_ENGINE_ROOT: root, CREDDA_ACTION_ROOT: ROOT, GITHUB_WORKSPACE: root }, { ref: 'refs/heads/main' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.summary, /set `mode: security`/);
+  });
+});
+
+describe('the end of a security run in the log', () => {
+  it('a proven finding is an annotation that says the job stays green; nothing proven is a plain line', () => {
+    const proven = runSecurity({ report: { findings: [{ id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION', cwe: 'CWE-1321', sentence: 's', program: 'p' }] } });
+    assert.match(proven.stdout, /^::warning::Achilles proved 1 finding: PROTOTYPE_POLLUTION\. This job stays green\. Read the job summary: https:/m);
+    const nothing = runSecurity({ report: { findings: [], probes: [{ id: 'A', class: 'A', verdict: 'CLEAN' }] } });
+    assert.match(nothing.stdout, /^Nothing was proven\. Read the job summary: /m);
+    assert.doesNotMatch(nothing.stdout, /^::warning/m);
   });
 });
