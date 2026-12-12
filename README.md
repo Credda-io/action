@@ -160,14 +160,27 @@ jobs:
 ### Security mode
 
 `mode: security` runs the Achilles exploit probes against your repository's own
-code and reports a finding only when an exploit proved it. The probes cover
-prototype pollution, regular expressions that take super-linear time, archive
-and path traversal, credentials sent across a redirect, and signature or
-certificate-chain verification bypass. It also fuzzes the package's exported
-functions for about a minute, and keeps a fuzz finding only when a reproducer
-proves it again in a fresh container. The probes read JavaScript and
-TypeScript packages, and Python packages with a manifest at the repository
-root.
+code and reports a finding only when it is proven: an exploit succeeded, and a
+separate witness run saw it succeed again in fresh processes, next to a control
+run. The witness does not cover every class yet, so coverage has two parts
+(engine v0.1.31):
+
+| | Classes | Languages |
+| --- | --- | --- |
+| **Can be reported as proven** | prototype pollution; path traversal that writes a file; archive traversal; injection to execution (with `extra-probes: injection`) | JavaScript, TypeScript |
+| **Checked, reported only as claims** | regular expressions that take super-linear time; credentials sent across a redirect; signature or certificate-chain verification bypass; path traversal that only reads; server-side request forgery and reflected cross-site scripting (with `extra-probes`); every hit of the fuzzer | JavaScript, TypeScript |
+| **Checked, reported only as claims** | every class | Python |
+
+**A claim is not a finding.** The probe says it succeeded, and nothing
+independent confirmed it. Claims are not in `security-findings`, not in code
+scanning and not listed on the job summary. They are in `security.json`, as
+probes with the verdict `CLAIMED`; a fuzz hit is under `dropped` in the fuzz
+record. Set `keep-report: 'true'` to keep that file. `REFUSED` means a witness
+checked a claim and it did not hold.
+
+The fuzzer calls the package's exported functions for about a minute. The probes
+read JavaScript and TypeScript packages, and Python packages with a manifest at
+the repository root.
 
 Your package is installed in a container, and every probe runs in a second
 container with no network, a memory cap and a timeout. npm installs with
@@ -219,9 +232,11 @@ jobs:
 ```
 
 The job stays green whatever is found. The `security-findings` output counts
-only proven findings, so it is safe to gate a merge on. The job goes red only
-when the probes could not run, because a count of zero from a run that never
-happened would read exactly like a clean repository.
+only proven findings. A count above zero is safe to block a merge on. **A count
+of zero is not a full pass:** it says nothing about the classes in the second
+part of the table above, or about Python. The job goes red only when the probes
+could not run, because a count of zero from a run that never happened would read
+exactly like a clean repository.
 
 #### What this run reached
 
@@ -238,6 +253,8 @@ engine wrote nothing for is left out.
   nothing about that class.
 - *Timed out*, *crashed* and *not run* also say nothing about that class. A
   crash is a failure of Achilles.
+- *With a verdict this action does not know* counts claims (`CLAIMED`) and
+  refused claims (`REFUSED`). Neither is a finding, and neither is clean.
 
 The section also lists what the engine marked *NOT TESTED*, with the engine's
 reason: a language whose package was never loaded (`untested`, engine v0.1.19
@@ -414,8 +431,9 @@ The engine keeps three newer probe classes behind flags, each off by default.
           extra-probes: injection, ssrf
 ```
 
-These classes are newer than the others. Each still reports only what an
-exploit proved. The job summary gets an *Extra probe classes* section with one
+These classes are newer than the others. Only `injection` in JavaScript and
+TypeScript can be reported as proven. `ssrf`, `xss` and every Python probe are
+reported only as claims (see *Security mode*). The job summary gets an *Extra probe classes* section with one
 line per name: how many of its probes ran, or that no probe of the class applied
 to this repository. When the engine is older than the class, the line says it is
 not available in this engine, so a missing class never reads as a clean result.
@@ -902,7 +920,7 @@ If you have pinned either input explicitly, nothing here affects you.
 
 | Output | Mode | Value |
 | --- | --- | --- |
-| `security-findings` | security | How many findings an exploit proved. Only proven findings are counted. |
+| `security-findings` | security | How many findings were proven. Claims are not counted, so `0` says nothing about the classes that can only be reported as claims. See *Security mode*. |
 | `sarif-path` | security | Absolute path of the SARIF file on the runner. |
 | `security-fixes` | security | With `fix` on, how many fixes the check-fix gates proved (`FIX_PROVEN`). Empty when `fix` is off. |
 | `fix-patches` | security | With `fix` on, a directory on the runner holding each proven patch and its pull request body, for `actions/upload-artifact`. Empty when no fix was proven. |
