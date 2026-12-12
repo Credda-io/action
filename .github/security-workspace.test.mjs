@@ -349,8 +349,8 @@ describe('findings by package', () => {
     await deliverLinear({ apiKey: 'k', teamId: 't', repository: 'acme/widgets', findings: proven, runUrl: null, max: 10, fetch });
     await deliverJira({ baseUrl: 'https://acme.atlassian.net', email: 'e@acme.test', apiToken: 'tok1', projectKey: 'P', issueType: 'Bug', repository: 'acme/widgets', findings: proven, runUrl: null, max: 10, fetch });
     const want = [
-      'Credda: REGEX_BLOWUP at packages-internal/markdown/prepareMarkdown.mjs:264 in package packages-internal/markdown',
-      'Credda: REGEX_BLOWUP at packages-internal/core-docs/src/Demo/Demo.tsx:45 in package packages-internal/core-docs',
+      'Achilles: REGEX_BLOWUP at packages-internal/markdown/prepareMarkdown.mjs:264 in package packages-internal/markdown',
+      'Achilles: REGEX_BLOWUP at packages-internal/core-docs/src/Demo/Demo.tsx:45 in package packages-internal/core-docs',
     ];
     assert.deepEqual(titles, [...want, ...want]);
     assert.ok(linearDescription(proven[0], null, 'fp').includes('\nPackage: packages\\-internal\\/markdown\n'));

@@ -195,6 +195,7 @@ describe('Slack', () => {
     assert.equal(findingBlocks.length, 5);
     assert.match(findingBlocks[0].text.text, /CWE-1321/);
     assert.match(findingBlocks[0].text.text, /at src\/merge1\.js:1/);
+    assert.match(findingBlocks[0].text.text, /Usual fix: Skip the keys `__proto__`/);
     const all = JSON.stringify(blocks);
     assert.match(all, /2 more proven finding/);
     assert.match(all, /2 unproven pattern\(s\), not findings/);
@@ -430,10 +431,10 @@ describe('Linear', () => {
     const input = first.body.variables.input;
     const fp = fingerprint(REPO, readFindings(securityJson(1)).proven[0]);
     assert.equal(input.teamId, 'team-1');
-    assert.equal(input.title, 'Credda: PROTOTYPE_POLLUTION at src/merge1.js:1');
+    assert.equal(input.title, 'Achilles: PROTOTYPE_POLLUTION at src/merge1.js:1');
     assert.match(input.description, /merge1 lets \\_\\_proto\\_\\_ be set\\\./);
     assert.match(input.description, /CWE: CWE\\-1321/);
-    assert.ok(input.description.includes(`Credda fingerprint: ${fp}`));
+    assert.ok(input.description.includes(`Achilles fingerprint: ${fp}`));
     assert.match(input.description, /```js\nconsole\.log\('exploit 1'\);\n```/);
     assert.match(input.description, /Run: https:\/\/github\.com\/acme\/widgets\/actions\/runs\/42/);
     const search = s.seen.find((x) => x.body.query.includes('issues('));
@@ -526,7 +527,7 @@ describe('Jira', () => {
     const f = create.body.fields;
     assert.deepEqual(f.project, { key: 'SEC' });
     assert.deepEqual(f.issuetype, { name: 'Bug' });
-    assert.equal(f.summary, 'Credda: PROTOTYPE_POLLUTION at src/merge1.js:1');
+    assert.equal(f.summary, 'Achilles: PROTOTYPE_POLLUTION at src/merge1.js:1');
     assert.deepEqual(f.labels, ['credda', fp]);
     assert.equal(f.description.type, 'doc');
     assert.equal(f.description.version, 1);
@@ -535,7 +536,7 @@ describe('Jira', () => {
     assert.equal(code.attrs.language, 'javascript');
     const text = JSON.stringify(f.description);
     assert.match(text, /CWE: CWE-1321/);
-    assert.match(text, /Credda finding id: PROTOTYPE_POLLUTION@src\/merge1\.js:1/);
+    assert.match(text, /Achilles finding id: PROTOTYPE_POLLUTION@src\/merge1\.js:1/);
     assert.match(text, /"type":"link"/);
   });
 
@@ -749,7 +750,7 @@ describe('integrate.mjs, run as the action runs it', () => {
     assert.equal(s.seen.length, 1);
     assert.equal(s.seen[0].headers['x-meant-host'], 'hooks.slack.com');
     assert.equal(s.seen[0].url, '/services/T000/B000/SLACKSECRETXYZ');
-    assert.match(out.summary, /\*\*Credda to Slack:\*\* Slack message sent\./);
+    assert.match(out.summary, /\*\*Achilles to Slack:\*\* Slack message sent\./);
     for (const secret of ALL_SECRETS) assert.ok(!readable(out).includes(secret), secret);
   });
 

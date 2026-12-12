@@ -55,8 +55,11 @@ const url = env('CREDDA_NOTIFY_URL', '').trim();
 const stated = Number.parseInt(env('CREDDA_STATED_FINDINGS', '0'), 10);
 const statedFindings = Number.isInteger(stated) && stated > 0 ? stated : 0;
 const established = env('CREDDA_ESTABLISHED', 'false') === 'true';
+const security = env('CREDDA_MODE', '') === 'security';
+const proven = Number.parseInt(env('CREDDA_SECURITY_FINDINGS', '0'), 10);
+const provenFindings = security && Number.isInteger(proven) && proven > 0 ? proven : 0;
 
-const decision = decideNotification({ url, statedFindings, established });
+const decision = decideNotification({ url, statedFindings, established, provenFindings });
 if (!decision.notify) {
   // Said rather than skipped, as every "no" in this action is -- except the
   // default one, which action.yml never lets reach this file.
@@ -81,6 +84,7 @@ const result = await sendNotification({
     outcome: env('CREDDA_OUTCOME', ''),
     statedFindings,
     established,
+    ...(security ? { provenFindings } : {}),
     reportUrl,
     actionVersion: creddaVersion(),
   },
