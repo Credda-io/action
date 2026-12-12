@@ -1221,11 +1221,21 @@ describe('security-new-or-unknown: what it counts', () => {
     const { attribution: _a, ...report } = one(OLD);
     assert.equal(newOrUnknown(report), 1);
   });
-  it('counts only what a witness confirmed, by the two names engine v0.1.31 has for it, and the summary says what was left out', () => {
-    assert.deepEqual(['witness-external', 'witness-single-input', 'claim', undefined].map((o) => newOrUnknown(one(NEW, o === undefined ? null : o))), [1, 1, 0, 0]);
+  it('leaves out what the engine marks as a claim, and the summary says so', () => {
+    assert.deepEqual(['witness-external', 'witness-single-input', 'claim'].map((o) => newOrUnknown(one(NEW, o))), [1, 1, 0]);
     const r = onPull(one(NEW, 'claim'));
     assert.equal(r.count, '0');
     assert.match(r.summary, /No witness run confirmed 1 of the findings, so `security-new-or-unknown` does not count it\./);
+  });
+  it('counts a finding of an engine that names no oracle, as v0.1.30 and older do: 0 there would pass a proven finding', () => {
+    // The finding of core docs/measurements/fix-real-code-2026-12/logs/minimist.security.json, without its program.
+    const finding = { id: 'PROTOTYPE_POLLUTION', language: 'javascript', class: 'PROTOTYPE_POLLUTION', cwe: 'CWE-1321', site: PKG_SITE, sentence: 'proven', program: '', programFile: 'p.cjs' };
+    const older = { ...unlabelled([]), findings: [finding] };
+    // That engine has no --base either: it exits 2, and runs again without it.
+    const r = onPull(null, { engine: `${ARGS} if (args.includes('--base')) process.exit(2); ${writeReport(older)}` });
+    assert.deepEqual([r.outputs['security-findings'], r.count], ['1', '1']);
+    assert.doesNotMatch(r.summary, /No witness run confirmed/);
+    assert.equal(onPull(older, { env: { CREDDA_COMPARE_WITH_BASE: 'false' } }).count, '1');
   });
 });
 

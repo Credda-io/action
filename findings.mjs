@@ -383,13 +383,16 @@ export function securityClaims(result) {
  * it did not.
  */
 
-/** Whether a witness run confirmed this finding: the engine's own rule for what may reach a pull request (`commentable`). */
-const witnessed = (finding) => String(finding?.oracle ?? '').startsWith('witness-');
+/**
+ * Whether the engine says no witness run confirmed this finding: `oracle: 'claim'`, which only its unsafe claim tier writes.
+ * Engines up to v0.1.30 name no oracle at all. Such a finding is not known to be a claim, so it counts.
+ */
+const onlyClaimed = (finding) => finding?.oracle === 'claim';
 
 /**
  * The `security-new-or-unknown` output: the proven findings that may be new. A finding is left out only when the engine
  * proved the same one at the base (`PRE_EXISTING`). One it could not compare is counted, and so is every finding of a run
- * that compared nothing. Only findings a witness confirmed are counted.
+ * that compared nothing. Only a finding the engine itself marks as a claim is left out.
  *
  * WHY ONE NUMBER THAT FAILS CLOSED, and not an empty value or a second output. People write `> 0` after an output. In a
  * workflow expression '' is 0 and any other text is not a number, so `'' > 0` and `'not-compared' > 0` are both false:
@@ -398,7 +401,7 @@ const witnessed = (finding) => String(finding?.oracle ?? '').startsWith('witness
  */
 export const newOrUnknown = (result) => {
   const { introduced, unknown } = byAge(result);
-  return [...introduced, ...unknown].filter(witnessed).length;
+  return [...introduced, ...unknown].filter((f) => !onlyClaimed(f)).length;
 };
 
 /** The comparison the engine wrote, or null when there is none. */
@@ -436,7 +439,7 @@ export function comparisonLines(result, compare) {
   } else if (n > 0) {
     lines.push(`**Compared with the base:** ${ageText(result)}.`, '');
   }
-  const loose = findings.filter((f) => !witnessed(f)).length;
+  const loose = findings.filter(onlyClaimed).length;
   if (loose > 0) lines.push(`No witness run confirmed ${loose} of the findings, so \`security-new-or-unknown\` does not count ${loose === 1 ? 'it' : 'them'}.`, '');
   return lines;
 }
