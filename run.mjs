@@ -545,7 +545,35 @@ async function declineRepliesAllowed(decision) {
 
 /* ------------------------------- investigate ------------------------------- */
 
+/** Events that carry code and no issue: a workflow on one of these was meant to test the code. */
+const CODE_EVENTS = new Set(['push', 'pull_request', 'pull_request_target', 'merge_group', 'schedule', 'workflow_dispatch']);
+
 async function investigate() {
+  // `mode` defaults to investigate, so a push workflow that leaves it out would end here green, having tested
+  // nothing. The job stays green, as it always did, and now says so where it is seen.
+  const eventName = process.env['GITHUB_EVENT_NAME'] ?? '';
+  if (issue === undefined && CODE_EVENTS.has(eventName)) {
+    console.log(`::warning title=Achilles tested nothing::This job ran in investigate mode, which waits for a labelled issue. To test your code, add \`mode: security\` under \`with:\`. It is green, and it is not a pass.`);
+    writeSummary([
+      '## Achilles tested nothing',
+      '',
+      `**This green job is not a pass.** It ran on \`${eventName}\` in \`investigate\` mode, which waits for a labelled issue and reads no code. That is the mode you get when the workflow sets none.`,
+      '',
+      'To test your code, add this line:',
+      '',
+      '```yaml',
+      '      - uses: achilleshq/action@v1',
+      '        with:',
+      '          mode: security   # add this line',
+      '```',
+      '',
+      'If you meant to reproduce labelled issues, run this workflow on `issues` events, with `types: [labeled]`.',
+      '',
+    ].join('\n'));
+    console.log(`Skipping: event is ${eventName}, not an issue event.`);
+    output('skipped', 'true');
+    process.exit(0);
+  }
   // Defence in depth: the workflow's `if:` should already gate on the label, but
   // an action that trusts its caller's gating runs on every labeled event the
   // day someone copies the workflow without the `if:`.
@@ -555,7 +583,6 @@ async function investigate() {
     skip(
       `event is ${issue === undefined ? 'not an issue event' : `labeled '${labelName ?? ''}'`}, ` +
         `and this action runs on ${expectedLabels.length > 1 ? `these labels: ${expectedLabels.map((n) => `'${n}'`).join(', ')}` : `the '${primaryLabel}' label`}.` +
-        // `mode` defaults to investigate, so a push workflow that leaves it out ends here, green, having tested nothing.
         (issue === undefined ? " To test this repository's code on a push or a pull request, set `mode: security`." : ''),
     );
   }

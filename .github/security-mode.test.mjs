@@ -383,6 +383,20 @@ describe('a run that cannot start says what to change', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.summary, /set `mode: security`/);
   });
+
+  it('on an event that carries code it says so first: an annotation, and a summary that opens with "tested nothing"', () => {
+    for (const name of ['push', 'pull_request', 'schedule']) {
+      const root = mkdtempSync(join(tmpdir(), 'credda-start-'));
+      roots.push(root);
+      mkdirSync(join(root, 'bundle'));
+      writeFileSync(join(root, 'bundle', 'reef.mjs'), '');
+      const r = launcher({ CREDDA_ENGINE_ROOT: root, CREDDA_ACTION_ROOT: ROOT, GITHUB_WORKSPACE: root, GITHUB_EVENT_NAME: name }, { ref: 'refs/heads/main' });
+      assert.equal(r.status, 0, 'the job stays green, as it always did');
+      assert.match(r.stdout, /^::warning title=Achilles tested nothing::.*add `mode: security` under `with:`/m);
+      assert.ok(r.summary.startsWith('## Achilles tested nothing'), r.summary);
+      assert.match(r.summary, /mode: security {3}# add this line/);
+    }
+  });
 });
 
 describe('the end of a security run in the log', () => {
