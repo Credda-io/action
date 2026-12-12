@@ -232,7 +232,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     const body = gh.comments[0].body;
     assert.ok(body.startsWith(MARKER));
     assert.match(body, /### Achilles security: the earlier findings no longer prove/);
-    assert.ok(body.includes(`- **REGEX_BLOWUP** (\`${securityFingerprint(regex(10), {})}\`) was proven on commit \`aaaaaaa\`. On commit \`aaaaaaa\` every REGEX_BLOWUP check ran and none proved it.`));
+    assert.ok(body.includes(`- **REGEX_BLOWUP** (\`${securityFingerprint(regex(10), {})}\`) was proven on commit \`aaaaaaa\`. On commit \`aaaaaaa\` its REGEX_BLOWUP checks ran and none proved it.`));
     assert.match(body, /That is not an audit/);
     assert.deepEqual(readHidden(body).proven, []);
     // A third clean run still names what stopped proving.
@@ -243,10 +243,10 @@ describe('syncSecurityComment against a fake GitHub API', () => {
   it('names the commit it was proven on and the commit it was tested again on', async () => {
     const before = commentBody({ result: report([regex(10)]), earlier: null, runUrl: RUN, headSha: 'a'.repeat(40) });
     const after = commentBody({ result: report([]), earlier: before, runUrl: RUN, headSha: 'b'.repeat(40) });
-    assert.match(after, /was proven on commit `aaaaaaa`\. On commit `bbbbbbb` every REGEX_BLOWUP check ran and none proved it\./);
+    assert.match(after, /was proven on commit `aaaaaaa`\. On commit `bbbbbbb` its REGEX_BLOWUP checks ran and none proved it\./);
     // A third run keeps the commit of the proof.
     const third = commentBody({ result: report([]), earlier: after, runUrl: RUN, headSha: 'c'.repeat(40) });
-    assert.match(third, /was proven on commit `aaaaaaa`\. On commit `ccccccc` every/);
+    assert.match(third, /was proven on commit `aaaaaaa`\. On commit `ccccccc` its/);
   });
 
   it('does not call a finding gone when its check abstained, timed out or never ran', () => {
@@ -264,8 +264,45 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     const fp = legacyCommentFingerprint(regex(10), {});
     const old = `${MARKER}\n<!-- credda:proven ${fp} -->\n<!-- credda:gone -->\n`;
     const after = commentBody({ result: report([]), earlier: old, runUrl: RUN, headSha: SHA });
-    assert.ok(after.includes(`- \`${fp}\` was proven on an earlier commit.`));
+    assert.ok(after.includes(`- \`${fp}\` was proven on an earlier commit. On commit \`aaaaaaa\` it was not proven. The earlier comment does not say which check proved it, so this does not show it is fixed.`));
     assert.doesNotMatch(after, /no longer prove/);
+  });
+
+  /** The comment after `then` proved something and `now`, the next run of the same job, proved nothing. */
+  const next = (then, now) => commentBody({ result: now, earlier: commentBody({ result: then, earlier: null, runUrl: RUN, headSha: 'a'.repeat(40) }), runUrl: RUN, headSha: 'b'.repeat(40) });
+  const probe = (cls, more = {}) => ({ id: cls, class: cls, language: 'javascript', verdict: 'CLEAN', site: { kind: 'package', file: 'package.json' }, ...more });
+  const notShown = (body, why) => {
+    assert.doesNotMatch(body, /the earlier findings no longer prove/);
+    assert.match(body, why);
+    assert.match(body, /so this does not show it is fixed\./);
+  };
+
+  it('a clean check in another package does not take back a finding: a smaller scan, or a package that did not install', () => {
+    const ws = (paths, findings, probes) => ({ ...report(findings), probes, workspaceScan: { considered: paths.length, exercised: paths.length }, packages: paths.map((path) => ({ path })) });
+    const a = probe('PROTOTYPE_POLLUTION', { id: 'packages/a/PROTOTYPE_POLLUTION', package: 'packages/a' });
+    const b = probe('PROTOTYPE_POLLUTION', { id: 'packages/b/PROTOTYPE_POLLUTION', package: 'packages/b' });
+    const inB = { ...polluted('merge'), id: b.id, package: 'packages/b' };
+    const then = ws(['packages/a', 'packages/b'], [inB], [a, { ...b, verdict: 'PROVEN' }]);
+    notShown(next(then, ws(['packages/a'], [], [a])), /its check did not run to a clean result/);
+    assert.match(next(then, ws(['packages/a', 'packages/b'], [], [a, b])), /the earlier findings no longer prove/);
+  });
+
+  it('nor does a clean check in the other language, or at another entry of the package', () => {
+    const python = { ...polluted('load'), id: 'PATH_TRAVERSAL@py', class: 'PATH_TRAVERSAL', language: 'python' };
+    notShown(next(report([python]), { ...report([]), probes: [probe('PATH_TRAVERSAL')] }), /its check did not run to a clean result/);
+    assert.match(next(report([python]), { ...report([]), probes: [probe('PATH_TRAVERSAL', { id: python.id, language: 'python' })] }), /the earlier findings no longer prove/);
+    const entry = { ...polluted('set'), id: 'PROTOTYPE_POLLUTION@set-deep' };
+    notShown(next(report([entry]), { ...report([]), probes: [probe('PROTOTYPE_POLLUTION')] }), /its check did not run to a clean result/);
+  });
+
+  it('nor does a clean probe take back what the fuzzer proved', () => {
+    notShown(next(report([fuzzed]), { ...report([]), probes: [probe('PROTOTYPE_POLLUTION')] }), /its check did not run to a clean result/);
+  });
+
+  it('another engine version that finds nothing does not say the finding is gone', () => {
+    const body = next(report([regex(10)]), { ...report([]), engineVersion: '0.1.40' });
+    notShown(body, /none proved it\. Engine 0\.1\.30 proved it and engine 0\.1\.40 ran now/);
+    assert.match(body, /^### Achilles security: nothing proven on this run$/m);
   });
 
   it('a self-resolve on a run that could not exercise the code says so', async () => {
@@ -529,7 +566,7 @@ describe('jobs that share one comment', () => {
   const X = report([regex(10)]);
   const heading = (gh) => /^### .*$/m.exec(gh.comments[0].body)[0];
   const proves = (gh, finding, result = clean) => readHidden(gh.comments[0].body).proven.includes(securityFingerprint(finding, result));
-  const ALL_CLEAR = /no longer prove|none proved it\.(?! The job)/;
+  const ALL_CLEAR = /no longer prove|none proved it\.(?! If another job proved it, it may not be fixed\.)/;
   /** Two jobs, as two rows of `needs`-free jobs, two legs of a matrix the manifest passes, and two legs it does not. */
   const pairs = {
     'two jobs': [{ id: 'node' }, { id: 'browser' }],
@@ -568,11 +605,11 @@ describe('jobs that share one comment', () => {
   it('the job that proved it is the one that says it no longer proves', async () => {
     const gh = fakeGitHub();
     await sync(gh, X, { job: jobOf({ id: 'node', run: 'r1' }), headSha: A });
-    await sync(gh, report([fuzzed]), { job: jobOf({ id: 'browser', run: 'r1' }), headSha: A });
+    await sync(gh, report([polluted('merge')]), { job: jobOf({ id: 'browser', run: 'r1' }), headSha: A });
     assert.equal(heading(gh), '### Achilles security: 2 proven findings');
     await sync(gh, clean, { job: jobOf({ id: 'node', run: 'r2' }), headSha: B });
     assert.equal(heading(gh), '### Achilles security: 1 proven finding');
-    assert.match(gh.comments[0].body, /No longer proven on this run:\n\n- \*\*REGEX_BLOWUP\*\* \(`creddafp[0-9a-f]{20}`\) was proven on commit `aaaaaaa`\. On commit `bbbbbbb` every REGEX_BLOWUP check ran and none proved it\.\n/);
+    assert.match(gh.comments[0].body, /No longer proven on this run:\n\n- \*\*REGEX_BLOWUP\*\* \(`creddafp[0-9a-f]{20}`\) was proven on commit `aaaaaaa`\. On commit `bbbbbbb` its REGEX_BLOWUP checks ran and none proved it\.\n/);
     assert.match(gh.comments[0].body, / {2}Proven by job `CI \/ browser` on commit `aaaaaaa`\. No job has proven it again on commit `bbbbbbb` yet\./);
     const pollution = { ...clean, probes: [...clean.probes, { id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION', verdict: 'CLEAN' }] };
     await sync(gh, pollution, { job: jobOf({ id: 'browser', run: 'r2' }), headSha: B });
@@ -615,8 +652,8 @@ describe('jobs that share one comment', () => {
     const gh = fakeGitHub();
     await sync(gh, X, { job: jobOf({ matrix: null }), headSha: A });
     await sync(gh, clean, { job: jobOf({ matrix: null }), headSha: B });
-    assert.equal(heading(gh), '### Achilles security: nothing proven on this run, and the earlier findings may belong to another job');
-    assert.match(gh.comments[0].body, /none proved it\. The job that proved it before may not be the one that ran now, so this does not show it is fixed\./);
+    assert.equal(heading(gh), '### Achilles security: nothing proven on this run');
+    assert.match(gh.comments[0].body, /none proved it\. If another job proved it, it may not be fixed\./);
   });
 
   it('the first run that knows its matrix takes over what it wrote before it did', async () => {
@@ -634,7 +671,7 @@ describe('jobs that share one comment', () => {
     await sync(gh, X, { ...copy('r1'), headSha: A });
     await sync(gh, clean, { ...copy('r2'), headSha: B });
     assert.doesNotMatch(gh.comments[0].body, ALL_CLEAR);
-    assert.match(heading(gh), /the earlier findings may belong to another job$/);
+    assert.equal(heading(gh), '### Achilles security: nothing proven on this run');
     // A copy that proves nothing is noticed as well, when it ends after the one that proved something.
     const late = fakeGitHub();
     await sync(late, X, { ...copy('r1'), headSha: A });
@@ -648,6 +685,29 @@ describe('jobs that share one comment', () => {
     await sync(gh, X, { job: jobOf({ run: 'r1', attempt: '1' }) });
     await sync(gh, clean, { job: jobOf({ run: 'r1', attempt: '2' }) });
     assert.equal(heading(gh), '### Achilles security: the earlier findings no longer prove');
+  });
+
+  it('an older run, re-run or slow, does not take back what a newer run proved', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ run: '900' }), headSha: B });
+    const before = gh.comments[0].body;
+    for (const result of [clean, report([fuzzed])]) {
+      const r = await sync(gh, result, { job: jobOf({ run: '700', attempt: '2' }), headSha: A });
+      assert.equal(r.action, 'unchanged');
+      assert.match(r.line, /^A newer run of this job wrote the Achilles comment on the pull request, so this older run left it as it is\./);
+      assert.equal(gh.comments[0].body, before);
+    }
+    // A force push to older code is a newer run, and its word stands.
+    await sync(gh, clean, { job: jobOf({ run: '901' }), headSha: A });
+    assert.equal(heading(gh), '### Achilles security: the earlier findings no longer prove');
+  });
+
+  it('an older run of one job does not say that a newer run of another was not repeated', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, X, { job: jobOf({ id: 'node', run: '900' }), headSha: B });
+    await sync(gh, report([fuzzed]), { job: jobOf({ id: 'browser', run: '700' }), headSha: A });
+    assert.equal(heading(gh), '### Achilles security: 2 proven findings');
+    assert.doesNotMatch(gh.comments[0].body, /No job has proven it again/);
   });
 
   it('a clean job leaves the comment of another job as it is, and the log says so', async () => {
