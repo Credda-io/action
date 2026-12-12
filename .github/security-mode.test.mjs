@@ -516,3 +516,25 @@ describe('discover says what it did not read', () => {
     assert.match(r.summary, /No candidate was written/);
   });
 });
+
+describe('sweep says what it checked', () => {
+  const two = `if (args[0] === 'discover') { for (const n of ['01-a.md', '02-b.md']) writeFileSync(join(opt('--out'), n), 'c'); ${finishedEvent({})} }`;
+  it('a candidate the engine failed on has no result, and is never "reproduced"', () => {
+    const r = runMode('sweep', `${two} else process.exit(1);`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.summary, /### 2 with no result\n\nAchilles failed on these candidates, so this run gives no result for them\./);
+    assert.doesNotMatch(r.summary, /reproduced|no fix proven/);
+  });
+  it('an investigation that could run nothing is listed with its outcome, and not called reproduced', () => {
+    const r = runMode('sweep', `${two} else writeFileSync(opt('--out'), JSON.stringify({ investigationId: 'i', outcome: 'NO_CHECK', delivery: { deliverable: false, reason: 'nothing ran' } }));`);
+    assert.match(r.summary, /### 2 investigated, no fix proven/);
+    assert.match(r.summary, /`01-a\.md` \(NO_CHECK\)/);
+    assert.doesNotMatch(r.summary, /were reproduced|2 reproduced/);
+  });
+  it('a walk that stopped early, and a walk of no files, are said', () => {
+    assert.match(runMode('sweep', finishedEvent({ filesRead: 4000, truncated: true })).summary, /not read in full\.\*\* Achilles read 4000 files\./);
+    const none = runMode('sweep', finishedEvent({ filesRead: 0 }));
+    assert.match(none.annotations.join('\n'), /Achilles read no source file/);
+    assert.doesNotMatch(none.summary, /No candidate was written/);
+  });
+});
