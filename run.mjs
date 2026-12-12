@@ -102,6 +102,7 @@ import { pathToFileURL } from 'node:url';
 import { decideDelivery } from './delivery.mjs';
 import { DEFAULT_LABELS, deprecationWarning, matchLabel, parseLabels } from './labels.mjs';
 import {
+  claimsSection,
   alsoThroughText,
   codeSpan,
   exploitLanguage,
@@ -112,7 +113,7 @@ import {
   findingPackage,
   LINE_BREAK,
   missedText,
-  NOTHING_PROVEN,
+  nothingProvenText,
   oneLine,
   packageWords,
   parseExtraProbes,
@@ -121,6 +122,7 @@ import {
   reachRecord,
   reachSection,
   reachWarning,
+  securityClaims,
   securityCounts,
   siteText,
   unprovenSection,
@@ -1166,6 +1168,8 @@ async function security() {
   output('comment-path', '');
   output('body-path', '');
   output('security-findings', String(findings.length));
+  // What was claimed and not proven. '' when security.json lists no probes, never a 0 nothing measured.
+  output('security-claims', String(securityClaims(result)?.total ?? ''));
   output('sarif-path', existsSync(sarif) ? sarif : '');
   // Counted off the engine's own status; empty when `fix` is off.
   const proven = Array.isArray(result.fixes?.attempts) ? result.fixes.attempts.filter((a) => a?.status === 'FIX_PROVEN').length : 0;
@@ -1220,7 +1224,7 @@ function securitySummary(findings, attempted, fuzzed, result) {
   );
   let budget = SUMMARY_EXPLOIT_BUDGET;
   if (findings.length === 0) {
-    lines.push(NOTHING_PROVEN, '');
+    lines.push(nothingProvenText(securityClaims(result)?.total), '');
   } else {
     lines.push(`### ${findings.length} proven finding${findings.length === 1 ? '' : 's'}`, '');
     for (const one of findings) {
@@ -1257,6 +1261,7 @@ function securitySummary(findings, attempted, fuzzed, result) {
       lines.push('');
     }
   }
+  lines.push(...claimsSection(result));
   lines.push(...unprovenSection(result, (t) => plain(t, 600)));
   lines.push(...reachSection(result));
   lines.push(`[Action run](${runUrl()})`, '');

@@ -56,7 +56,8 @@ describe('extraProbeEnv', () => {
 describe('extraProbesLines', () => {
   const probes = [{ id: 'SSRF', class: 'SSRF' }, { id: 'SSRF@a.js:1', class: 'SSRF' }, { id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION' }];
   it('counts the probes of a class that ran', () => {
-    assert.deepEqual(extraProbesLines(['ssrf'], { engineVersion: '0.1.18', probes }), ['- `ssrf` (SSRF): 2 probes ran. Only a finding an exploit proved is listed above.']);
+    assert.deepEqual(extraProbesLines(['ssrf'], { engineVersion: '0.1.18', probes }), ['- `ssrf` (SSRF): 2 probes ran. This class can only be reported as a claim, never as proven.']);
+    assert.match(extraProbesLines(['injection'], { engineVersion: '0.1.31', probes: [{ id: 'I', class: 'INJECTION_TO_EXECUTION' }] })[0], /1 probe ran\. Only a proven finding is listed above\./);
   });
   it('an engine older than the class says not available in this engine, never clean', () => {
     const [line] = extraProbesLines(['xss'], { engineVersion: '0.1.18', probes });
