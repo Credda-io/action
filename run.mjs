@@ -1151,6 +1151,10 @@ async function security() {
   } catch (error) {
     die(`Achilles security wrote a result that could not be read: ${error.message}`);
   }
+  // Without a list of findings there is no count, and "0" here would be a pass nobody measured.
+  if (!Array.isArray(result?.findings)) {
+    die('Achilles security wrote a result with no list of findings, so nothing is reported. This is an Achilles failure, not a result about your code.');
+  }
   const { findings, probes, fuzzed } = securityCounts(result);
   const sarif = join(out, 'security.sarif');
 

@@ -562,3 +562,14 @@ describe('code scanning is updated only by a run that tested the code', () => {
     assert.match(yml.slice(at, yml.indexOf('continue-on-error', at)), /\n      if: inputs\.mode == 'security' && inputs\.upload-sarif == 'true' && steps\.credda\.outputs\.sarif-upload == 'true'\n/);
   });
 });
+
+describe('a security.json that holds no findings list is red, never "0 findings"', () => {
+  for (const [name, text] of [['empty', ''], ['cut short', '{"findings":[{"id":'], ['null', 'null'], ['an array', '[]'], ['{}', '{}'], ['another shape', '{"schemaVersion":9,"results":[1],"probes":[]}']]) {
+    it(name, () => {
+      const r = runMode('security', writeReport(text));
+      assert.equal(r.status, 1, r.summary);
+      assert.equal(r.outputs['security-findings'], undefined);
+      assert.match(r.annotations.join('\n'), /^::error::Achilles security wrote a result /);
+    });
+  }
+});
