@@ -20,6 +20,24 @@ private tree.
 it.** Removing it from history means rewriting and force-pushing published
 commits, which is a separate decision.
 
+## RELEASING: before `@v1` moves
+
+`@v1` may only move to a commit on `main` whose `release-canary` run is green.
+That run uses the engine this commit pins, through this commit's action, on one
+package with a known flaw and on the version that fixed it. It fails when the
+flaw is not proven, when the fixed version is reported, and when the fixed
+version was not really tested. Ask for it with the full commit:
+
+```
+gh run list -R achilleshq/action -w release-canary -c <commit> --json conclusion,headSha,url
+```
+
+No run listed is not a pass. Start one on `main` with
+`gh workflow run release-canary -R achilleshq/action --ref main`, and check that
+its commit is the one being tagged. The run needs the engine to be in the store
+already, so the order is: upload the engine, merge the lockfile, wait for the
+canary, move the tag.
+
 ## What is public here, and stays public
 
 Everything a person needs to audit what runs in their CI:
