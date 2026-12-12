@@ -39,8 +39,8 @@ const TIMEOUT_MS = 10_000;
 const SETTLE_MS = 1_000;
 /** The most times the comment is read and written in one run. */
 const MAX_ROUNDS = 4;
-/** The most comment pages read: 10 pages of 100. */
-const MAX_PAGES = 10;
+/** The most comment pages read: 50 pages of 100. */
+const MAX_PAGES = 50;
 /** The most fingerprints listed in full. The rest are counted and left on the job summary. */
 export const MAX_LISTED = 20;
 /** The most fingerprints the hidden lines carry. */
@@ -427,9 +427,10 @@ async function findComment(fetch, api, where, opts, viewer) {
       }
       return { comment: c };
     }
-    if (r.json.length < 100) break;
+    if (r.json.length < 100) return { comment: null };
   }
-  return { comment: null };
+  // Posting without knowing would add one more comment on every run.
+  return { failed: `No comment was posted: this pull request has ${MAX_PAGES * 100} comments or more, and the Achilles comment is not among the first ${MAX_PAGES * 100}. The findings are on the job summary.` };
 }
 
 /**

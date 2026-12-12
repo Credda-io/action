@@ -301,6 +301,20 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     assert.equal(gh.comments.length, 101);
   });
 
+  it('on a pull request with a great many comments it finds its own, and never adds one on every run', async () => {
+    const filler = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, body: 'chatter', user: { login: 'x', type: 'User' } }));
+    const gh = fakeGitHub({ comments: filler(1200) });
+    gh.nextId = 9000;
+    assert.equal((await sync(gh, report([regex(1)]))).action, 'posted');
+    assert.equal((await sync(gh, report([regex(1), fuzzed]))).action, 'updated');
+    assert.equal(gh.comments.length, 1201);
+    const huge = fakeGitHub({ comments: filler(5000) });
+    const r = await sync(huge, report([regex(1)]));
+    assert.equal(r.action, 'failed');
+    assert.match(r.line, /^No comment was posted: this pull request has 5000 comments or more/);
+    assert.equal(huge.comments.length, 5000);
+  });
+
   it('a refused post is one line naming the permission, and never throws', async () => {
     const gh = fakeGitHub({ status: { POST: 403 } });
     const r = await sync(gh, report([regex(1)]));
