@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { alsoThroughText, CANNOT_PROVE, claimsSection, codeSpan, FUZZ_CLAIM, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityClaims, securityCounts, unprovenSection } from '../findings.mjs';
+import { alsoThroughText, CANNOT_PROVE, claimsSection, codeSpan, exportName, findingIntro, FUZZ_CLAIM, limitedReach, nextSteps, partialReach, PROVEN_WORDS, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityClaims, securityCounts, summaryLead, unprovenSection } from '../findings.mjs';
 import { readFindings, slackMessage } from '../integrations.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -112,9 +112,9 @@ describe('security-reach and the Slack line', () => {
     writeFileSync(file, JSON.stringify(fixture('ts-not-loaded')));
     const loaded = readFindings(file);
     const m = slackMessage({ repository: 'acme/widgets', mode: 'security', outcome: '', runUrl: null, findings: [], unprovenCount: 0, statedFindings: 0, ...loaded });
-    assert.equal(m.blocks[0].text.text, 'Credda could not exercise the code in acme/widgets');
+    assert.equal(m.blocks[0].text.text, 'Achilles could not exercise the code in acme/widgets');
     const texts = m.blocks.map((b) => b.text?.text ?? b.elements?.[0]?.text ?? '');
-    const warn = texts.findIndex((t) => t.startsWith("Credda could not exercise this repository's code. No exported function"));
+    const warn = texts.findIndex((t) => t.startsWith("Achilles could not exercise this repository's code. No exported function"));
     const nothing = texts.findIndex((t) => t.includes('No exploit succeeded'));
     assert.ok(warn > 0 && nothing > warn, JSON.stringify(texts));
     assert.ok(texts[warn].endsWith("The engine said: the package could not be loaded for fuzzing: Cannot find module '/w'"));
@@ -222,7 +222,7 @@ describe('run.mjs', () => {
   it('a run that could not load the package leads with the warning, before "No exploit succeeded"', () => {
     const r = runSecurity(fixture('ts-not-loaded'), false);
     assert.equal(r.status, 0, r.stderr);
-    const warn = r.summary.indexOf("**Credda could not exercise this repository's code.** No exported function could be fuzzed");
+    const warn = r.summary.indexOf("**Achilles could not exercise this repository's code.** No exported function could be fuzzed");
     assert.ok(warn > 0 && warn < r.summary.indexOf('Ran 23 exploit probes'), r.summary);
     assert.ok(r.summary.indexOf('No exploit succeeded') > warn);
     assert.ok(r.summary.includes("The engine said: the package could not be loaded for fuzzing\\: Cannot find module \\'\\/w\\'"));
@@ -351,6 +351,8 @@ describe('claims (engine v0.1.31: CLAIMED and REFUSED)', () => {
     const sentence = 'the reproducer claimed the hit again in a fresh container, and no witness covers a fuzz reproducer yet, so it is not a finding (CLAIMED: x)';
     assert.equal(claimedHit('slow').reason, sentence);
     assert.ok(sentence.startsWith(FUZZ_CLAIM));
+    // PROVEN_WORDS explains exactly the classes in WITNESSABLE_CLASSES, no more.
+    assert.deepEqual(Object.keys(PROVEN_WORDS).sort(), ['ARCHIVE_TRAVERSAL', 'INJECTION_TO_EXECUTION', 'PATH_TRAVERSAL', 'PROTOTYPE_POLLUTION']);
   });
   it('a report with no probe list has no count, never zero', () => {
     assert.equal(securityClaims({ findings: [] }), null);
@@ -384,6 +386,9 @@ describe('claims (engine v0.1.31: CLAIMED and REFUSED)', () => {
     assert.ok(r.summary.includes('### 5 claims, not counted as findings'));
     assert.ok(r.summary.includes('- REGEX_BLOWUP: 2\n- SSRF (Python): 1'));
     assert.ok(r.summary.includes('### 1 refused claim\n'));
+    assert.ok(r.summary.startsWith('## Achilles security\n\n**Nothing was proven. 5 claims need a person to look.**\n'), r.summary);
+    assert.ok(r.summary.includes('- REGEX_BLOWUP in the package (through `package.json`)\n'));
+    assert.ok(r.summary.includes('- fuzzer: slow input in `parse`\n'), 'where each claim is, without a second run');
   });
   it('run.mjs: a run with no claim still says a green job is not a full pass, and lists what cannot be proven', () => {
     const r = runSecurity(fixture('ts-loaded'), false);
@@ -406,5 +411,47 @@ describe('claims (engine v0.1.31: CLAIMED and REFUSED)', () => {
     assert.match(m, /No finding was proven in acme\/widgets/);
     assert.match(m, /5 claim\(s\), not findings/);
     assert.doesNotMatch(m, /No exploit succeeded/);
+  });
+});
+
+describe('the top of the job summary', () => {
+  const pkg = { kind: 'package', file: 'package.json' };
+  // A witnessed sentence as engine v0.1.31 writes it (core packages/repository/src/witness-verdict.ts, sentenceOf).
+  const pollution = { id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION', cwe: 'CWE-1321', language: 'javascript', site: pkg, programFile: 'credda-prototype-pollution-probe.cjs', program: 'p',
+    sentence: 'Calling `applyPreferences` once with an input through `__proto__` leaves a property on Object.prototype under a key only that input named. First: applyPreferences fn({}, payload).' };
+
+  it('a finding says what it is, what an attacker could do, where, the usual fix and how to replay it', () => {
+    const text = findingIntro(pollution, 1, { findings: [pollution] }).join('\n');
+    assert.ok(text.startsWith('#### 1. Prototype pollution in `applyPreferences`\n'));
+    for (const label of ['What it is:', 'What an attacker could do, if untrusted input reaches it:', 'Where:', 'Usual fix:', 'Replay it:']) assert.ok(text.includes(`**${label}** `), label);
+    assert.ok(text.includes('run `node credda-prototype-pollution-probe.cjs` there'));
+    assert.doesNotMatch(text, /Node 22\.18/);
+    assert.match(findingIntro(pollution, 1, { fuzz: { reach: {} } }).join('\n'), /use Node 22\.18 or later, or build it first/);
+  });
+
+  it('a class the engine cannot prove gets its name and no invented words', () => {
+    const text = findingIntro({ class: 'REGEX_BLOWUP', site: { kind: 'source', file: 'a.js', line: 3 } }, 2, {}).join('\n');
+    assert.equal(text, '#### 2. REGEX_BLOWUP\n');
+    assert.doesNotMatch(findingIntro({ class: 'constructor' }, 1, {}).join('\n'), /undefined/);
+  });
+
+  it('reads the export from each witnessed sentence, and drops a name with markup in it', () => {
+    assert.equal(exportName(pollution), 'applyPreferences');
+    assert.equal(exportName({ sentence: 'An injection REACHED EXECUTION: calling `run` once with a payload' }), 'run');
+    assert.equal(exportName({ sentence: 'A library write call reached a file OUTSIDE its base: the store `FileStore`, made with x' }), 'FileStore');
+    assert.equal(exportName({ sentence: 'Extracting an archive into a directory wrote file(s) OUTSIDE it' }), '');
+    assert.equal(exportName({ sentence: 'x', fuzz: { function: '<img src=x>' } }), '');
+    const evil = findingIntro({ ...pollution, sentence: 'First: <b>x</b>\n# y', programFile: '`$(id)`.cjs' }, 1, {}).join('\n');
+    assert.doesNotMatch(evil, /<b>|\$\(id\)/);
+  });
+
+  it('what to do next fits how the run ended', () => {
+    assert.match(nextSteps({ findings: [pollution] }).join('\n'), /It does not show that your product passes it such input/);
+    const notLoaded = nextSteps(fixture('ts-not-loaded')).join('\n');
+    assert.match(notLoaded, /Your code was not tested/);
+    assert.match(notLoaded, /`\/w` is your repository inside the sandbox/);
+    assert.match(nextSteps({ findings: [], probes: [], installed: false, installError: 'E404 <b>' }).join('\n'), /without your `\.npmrc`.*E404 \\<b\\>/);
+    assert.match(nextSteps(fixture('ts-loaded')).join('\n'), /There is nothing to fix from this run\./);
+    assert.equal(summaryLead(fixture('ts-not-loaded')), null, 'the reach warning leads instead');
   });
 });

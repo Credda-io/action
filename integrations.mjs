@@ -161,7 +161,7 @@ export function readFindings(path, deliveryPath = '') {
     claims: securityClaims(parsed)?.total ?? 0,
     reach: reachSummaryText(parsed),
     warning: reachWarning(parsed),
-    // A workspace report's "Credda exercised 3 of 30 packages", with the ones it did not (untrusted text), or null.
+    // A workspace report's "Achilles exercised 3 of 30 packages", with the ones it did not (untrusted text), or null.
     workspace: w === null ? null : { lead: exercisedSentence(w), missed: w.missed, partial: w.missed.length > 0 },
   };
 }
@@ -233,15 +233,15 @@ export function slackMessage({ repository, mode, outcome, runUrl, findings, unpr
   const partial = security && count === 0 && !limited && workspace?.partial === true;
   const headline = security
     ? count > 0
-      ? `Credda proved ${count} finding${count === 1 ? '' : 's'} in ${repository}`
+      ? `Achilles proved ${count} finding${count === 1 ? '' : 's'} in ${repository}`
       : limited
-        ? `Credda could not exercise the code in ${repository}`
+        ? `Achilles could not exercise the code in ${repository}`
         : partial
           ? `${workspace.lead.replace(/\.$/, '')} in ${repository}`
           : claims > 0
             ? `No finding was proven in ${repository}`
             : `No exploit succeeded in ${repository}`
-    : `Credda ${outcome === '' ? 'ran' : `reached ${outcome}`} in ${repository}`;
+    : `Achilles ${outcome === '' ? 'ran' : `reached ${outcome}`} in ${repository}`;
   const blocks = [
     { type: 'header', text: { type: 'plain_text', text: cap(headline, 150, '...') } },
     {

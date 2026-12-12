@@ -61,8 +61,8 @@ describe('extraProbesLines', () => {
   });
   it('an engine older than the class says not available in this engine, never clean', () => {
     const [line] = extraProbesLines(['xss'], { engineVersion: '0.1.18', probes });
-    assert.equal(line, '- `xss` (REFLECTED_XSS): not available in this engine (Credda 0.1.18). It needs v0.1.19 or later. Nothing was probed for it.');
-    assert.match(extraProbesLines(['injection'], { engineVersion: '0.1.17', probes })[0], /not available in this engine \(Credda 0\.1\.17\)\. It needs v0\.1\.18 or later/);
+    assert.equal(line, '- `xss` (REFLECTED_XSS): not available in this engine (Achilles 0.1.18). It needs v0.1.19 or later. Nothing was probed for it.');
+    assert.match(extraProbesLines(['injection'], { engineVersion: '0.1.17', probes })[0], /not available in this engine \(Achilles 0\.1\.17\)\. It needs v0\.1\.18 or later/);
   });
   it('an engine that has the class but probed nothing says no probe applied', () => {
     assert.match(extraProbesLines(['xss'], { engineVersion: '0.1.19', probes })[0], /no probe of this class applied to this repository, so none ran\./);
@@ -150,7 +150,7 @@ describe('run.mjs with extra-probes', () => {
     const r = runSecurity({ extra: 'xss', engineVersion: '0.1.18' });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.engineSaw.env, { CREDDA_XSS_PROBE: '1' });
-    assert.match(r.summary, /- `xss` \(REFLECTED_XSS\): not available in this engine \(Credda 0\.1\.18\)\. It needs v0\.1\.19 or later\./);
+    assert.match(r.summary, /- `xss` \(REFLECTED_XSS\): not available in this engine \(Achilles 0\.1\.18\)\. It needs v0\.1\.19 or later\./);
   });
 
   it('empty sets no flag and writes no section', () => {

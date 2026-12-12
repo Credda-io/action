@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { claimsSection, findingPackage, limitedReach, partialReach, reachRecord, reachSection, reachWarning, workspaceReach } from '../findings.mjs';
+import { claimsSection, findingIntro, findingPackage, limitedReach, nextSteps, partialReach, reachRecord, reachSection, reachWarning, summaryLead, workspaceReach } from '../findings.mjs';
 import { deliverJira, deliverLinear, fingerprint, jiraDescription, linearDescription, readFindings, slackMessage } from '../integrations.mjs';
 import { fixesSummary } from '../security-fix.mjs';
 
@@ -125,7 +125,7 @@ describe('the limited and partial rules on a workspace report', () => {
     const r = noneExercised();
     assert.deepEqual(limitedReach(r), { reasons: ['none of the 8 packages in scope was exercised'], said: '' });
     assert.deepEqual(reachWarning(r), {
-      lead: "Credda could not exercise this repository's code.",
+      lead: "Achilles could not exercise this repository's code.",
       why: 'None of the 8 packages in scope was exercised. So this run says nothing about whether the code is safe.',
       said: '',
     });
@@ -176,8 +176,10 @@ describe('the job summary of a workspace report', () => {
     const r = runSecurity(workspace('zod'));
     assert.equal(r.status, 0, r.stderr);
     assert.doesNotMatch(r.summary, /could not exercise/);
-    const lead = r.summary.split('\n')[2];
-    assert.ok(lead.startsWith('**Credda exercised 1 of 8 packages.** It did not exercise `packages/mini` (the package could not be loaded for fuzzing\\: no source module'), lead);
+    // The answer is first, then how much of the workspace it speaks for.
+    assert.equal(r.summary.split('\n')[2], '**Nothing was proven in this run.**');
+    const lead = r.summary.split('\n')[4];
+    assert.ok(lead.startsWith('**Achilles exercised 1 of 8 packages.** It did not exercise `packages/mini` (the package could not be loaded for fuzzing\\: no source module'), lead);
     assert.ok(lead.endsWith('; and 2 more. This run says nothing about the code of those packages.'), lead);
     assert.ok(r.summary.indexOf(lead) < r.summary.indexOf('No exploit succeeded'));
     assert.equal(JSON.parse(r.outputs['security-reach']).partial, true);
@@ -188,7 +190,7 @@ describe('the job summary of a workspace report', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.summary.includes('- **REGEX_BLOWUP** (CWE-1333) at `packages-internal/markdown/prepareMarkdown.mjs:264` in package `packages-internal/markdown`'));
     assert.ok(r.summary.includes('- **REGEX_BLOWUP** (CWE-1333) at `packages-internal/core-docs/src/Demo/Demo.tsx:45` in package `packages-internal/core-docs`'));
-    assert.ok(r.summary.includes('**Credda exercised 3 of 30 packages.** It did not exercise `packages/mui-material`'));
+    assert.ok(r.summary.includes('**Achilles exercised 3 of 30 packages.** It did not exercise `packages/mui-material`'));
     assert.ok(r.summary.includes('; and 22 more. This run says nothing about the code of those packages.'));
     const section = reachSection(workspace('material-ui'));
     assert.equal(section[2], '- Packages: 30 found, 10 scanned, 3 exercised, 7 not tested, 20 over the cap of 10.');
@@ -217,29 +219,29 @@ describe('the job summary of a workspace report', () => {
   it('changesets: the lead lists five and counts the rest, over-the-cap ones included', () => {
     const r = runSecurity(workspace('changesets'));
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.summary, /\*\*Credda exercised 5 of 24 packages\.\*\* It did not exercise `packages\/types` \(.*; and 14 more\. This run says nothing/);
+    assert.match(r.summary, /\*\*Achilles exercised 5 of 24 packages\.\*\* It did not exercise `packages\/types` \(.*; and 14 more\. This run says nothing/);
     assert.ok(r.summary.includes('- Packages: 24 found, 10 scanned, 5 exercised, 5 not tested, 14 over the cap of 10.'));
   });
 
   it('no package exercised: the warning first, then the packages, then "No exploit succeeded"', () => {
     const r = runSecurity(noneExercised());
     assert.equal(r.status, 0, r.stderr);
-    const warn = r.summary.indexOf("**Credda could not exercise this repository's code.** None of the 8 packages in scope was exercised.");
-    const list = r.summary.indexOf('Credda exercised 0 of 8 packages. It did not exercise `packages/zod` (it did not install\\: npm ERR\\! code E404)');
+    const warn = r.summary.indexOf("**Achilles could not exercise this repository's code.** None of the 8 packages in scope was exercised.");
+    const list = r.summary.indexOf('Achilles exercised 0 of 8 packages. It did not exercise `packages/zod` (it did not install\\: npm ERR\\! code E404)');
     assert.ok(warn > 0 && list > warn && r.summary.indexOf('No exploit succeeded') > list, r.summary);
     assert.equal(JSON.parse(r.outputs['security-reach']).limited, true);
   });
 
   it('every package exercised: the count, no list, and no warning', () => {
     const r = runSecurity(allExercised());
-    assert.ok(r.summary.includes('**Credda exercised 8 of 8 packages.**\n'), r.summary);
+    assert.ok(r.summary.includes('**Achilles exercised 8 of 8 packages.**\n'), r.summary);
     assert.doesNotMatch(r.summary, /did not exercise|could not exercise/);
   });
 
   it('a v0.1.19 scan of a workspace root says only the root was scanned, and names the packages', () => {
     const report = { ...single('security-reach/ts-loaded.json'), workspace: { declaredBy: 'pnpm-workspace.yaml', patterns: ['packages/*'], total: 7, packages: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => ({ path: `packages/${x}` })) } };
     const r = runSecurity(report);
-    assert.ok(r.summary.includes('**Credda scanned only the root of this workspace.** Its packages were not scanned'), r.summary);
+    assert.ok(r.summary.includes('**Achilles scanned only the root of this workspace.** Its packages were not scanned'), r.summary);
     assert.ok(r.summary.includes('- Not tested: this is a workspace of 7 packages, and only the root was scanned. Not scanned: `packages/a`, `packages/b`, `packages/c`, `packages/d`, `packages/e`, and 2 more.'));
     assert.equal(JSON.parse(r.outputs['security-reach']).partial, true);
   });
@@ -260,16 +262,30 @@ describe('a report of one package', () => {
     'security-fix/model/security.json': 'e4e2cb5fe81800da48d1e1f0083acf9fe16f458d2a8962a6254786d04d674191',
   };
   for (const [path, hash] of Object.entries(BEFORE)) {
-    it(`${path}: the job summary is byte-identical to before, apart from the two lines about what proven means`, () => {
-      const r = runSecurity(single(path));
+    it(`${path}: the job summary is what it was before, plus the parts this test takes out by name`, () => {
+      const report = single(path);
+      const r = runSecurity(report);
       assert.equal(r.status, 0, r.stderr);
       // Added with `security-claims`: the line on what cannot be proven, always, and what Proven means. No claim is in these reports.
       const added = claimsSection({ probes: [] }).join('\n');
-      assert.equal(r.summary.split(added).length, 2, r.summary);
-      const before = r.summary.replace(`${added}\n`, '').replace(
+      // Added so the answer comes first: the lead (not when the reach warning already leads), what to do next,
+      // and the plain words above each finding. Each is taken out whole, so the hash below says nothing that
+      // was on the summary before was lost, reworded or moved.
+      const lead = summaryLead(report);
+      const parts = [...(lead === null ? [] : [`${lead}\n`]), nextSteps(report).join('\n'), ...report.findings.map((f, i) => findingIntro(f, i + 1, report).join('\n')), added];
+      let before = r.summary;
+      for (const part of parts) {
+        assert.equal(before.split(`${part}\n`).length, 2, `once on the summary: ${part}`);
+        before = before.replace(`${part}\n`, () => '');
+      }
+      before = before.replace(
         'Proven: an exploit succeeded and a separate witness run confirmed it. Only these are findings.',
         'Proven: an exploit ran and printed its own finding. Only these are findings.',
-      );
+      )
+        // The product's name in this action's own sentences. The engine's sentences are not changed.
+        .replace('## Achilles security\n', '## Credda security\n')
+        .replace("**Achilles could not exercise this repository's code.**", "**Credda could not exercise this repository's code.**")
+        .replace('the probes Achilles has did not prove', 'the probes Credda has did not prove');
       assert.equal(createHash('sha256').update(before).digest('hex'), hash);
     });
   }
@@ -349,19 +365,19 @@ describe('Slack on a workspace report', () => {
   };
   it('a partly exercised workspace with nothing proven never posts as "No exploit succeeded"', () => {
     const m = message(workspace('zod'));
-    assert.equal(m.blocks[0].text.text, 'Credda exercised 1 of 8 packages in acme/widgets');
+    assert.equal(m.blocks[0].text.text, 'Achilles exercised 1 of 8 packages in acme/widgets');
     assert.equal(m.blocks[1].fields[1].text, '*Outcome*\nnothing proven in the packages exercised');
-    assert.ok(m.blocks[2].text.text.startsWith('Credda exercised 1 of 8 packages. It did not exercise packages/mini (the package could not be loaded'), m.blocks[2].text.text);
+    assert.ok(m.blocks[2].text.text.startsWith('Achilles exercised 1 of 8 packages. It did not exercise packages/mini (the package could not be loaded'), m.blocks[2].text.text);
     assert.ok(m.blocks[2].text.text.endsWith('; and 2 more.'));
   });
   it('findings are labelled by package, and the exercised line is there too', () => {
     const m = message(workspace('material-ui'));
     const texts = m.blocks.map((b) => b.text?.text ?? '');
-    assert.ok(texts.some((t) => t.startsWith('Credda exercised 3 of 30 packages.')));
+    assert.ok(texts.some((t) => t.startsWith('Achilles exercised 3 of 30 packages.')));
     assert.ok(texts.some((t) => t.startsWith('*REGEX_BLOWUP* (CWE-1333) at packages-internal/markdown/prepareMarkdown.mjs:264 in package packages-internal/markdown\n')), JSON.stringify(texts));
   });
   it('no package exercised posts the warning', () => {
-    assert.equal(message(noneExercised()).blocks[0].text.text, 'Credda could not exercise the code in acme/widgets');
+    assert.equal(message(noneExercised()).blocks[0].text.text, 'Achilles could not exercise the code in acme/widgets');
   });
 });
 
@@ -382,8 +398,8 @@ describe('Fixes on a workspace report', () => {
     assert.equal(fixesSummary({ ...args, workspace: true }), [
       '### Fixes',
       '',
-      'No fix was attempted for the 2 proven findings above. This is a workspace (monorepo) report, and Credda attempts fixes on one package at a time. ' +
-        'To have one attempted, scan that package on its own: see *Monorepos* in the Credda action README. The findings above are unchanged.',
+      'No fix was attempted for the 2 proven findings above. This is a workspace (monorepo) report, and Achilles attempts fixes on one package at a time. ' +
+        'To have one attempted, scan that package on its own: see *Monorepos* in the Achilles action README. The findings above are unchanged.',
       '',
     ].join('\n'));
   });

@@ -72,7 +72,7 @@ export function prCommentPlan({ enabled, eventName, event }) {
   const head = pr?.head?.repo?.full_name;
   const base = pr?.base?.repo?.full_name;
   if (typeof head !== 'string' || typeof base !== 'string' || head.toLowerCase() !== base.toLowerCase()) {
-    return { act: false, reason: 'pr-comment is on, but this pull request comes from a fork. GitHub gives a fork\'s pull request a read-only token, so Credda does not try to comment. The findings are on the job summary.' };
+    return { act: false, reason: 'pr-comment is on, but this pull request comes from a fork. GitHub gives a fork\'s pull request a read-only token, so Achilles does not try to comment. The findings are on the job summary.' };
   }
   const sha = String(pr?.head?.sha ?? '');
   return { act: true, number, headSha: /^[0-9a-f]{40}$/.test(sha) ? sha : '' };
@@ -134,7 +134,7 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
   const lines = [MARKER, hiddenLine('proven', now), hiddenLine('gone', gone), ''];
   if (entries.length > 0) {
     const n = (result.findings ?? []).length;
-    lines.push(`### Credda security: ${plural(n, 'proven finding')}`, '');
+    lines.push(`### Achilles security: ${plural(n, 'proven finding')}`, '');
     lines.push('Each finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.', '');
     for (const e of entries.slice(0, MAX_LISTED)) lines.push(...entryLines(e, result), '');
     if (entries.length > MAX_LISTED) {
@@ -148,7 +148,7 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
       if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run,** so a finding no longer proven may not have been tested. The job summary says what was not exercised.', '');
     }
   } else {
-    lines.push('### Credda security: the earlier findings no longer prove', '');
+    lines.push('### Achilles security: the earlier findings no longer prove', '');
     lines.push(
       gone.length > 0
         ? `An earlier run listed ${fpList(gone)} here. On this run no exploit proved ${gone.length === 1 ? 'it' : 'them'} again.`
@@ -160,7 +160,7 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
     else if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run.** The job summary says what.', '');
     lines.push(nothingProvenText(securityClaims(result)?.total), '');
   }
-  lines.push(`${where}${commit} Credda edits this comment in place on each run.`, '');
+  lines.push(`${where}${commit} Achilles edits this comment in place on each run.`, '');
   return lines.join('\n');
 }
 
@@ -240,16 +240,16 @@ export async function syncSecurityComment({ fetch, apiUrl, token, repository, nu
     }
 
     const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha });
-    if (body === null) return { action: 'none', line: 'No exploit proved a finding and there is no earlier Credda comment, so nothing was posted on the pull request.' };
+    if (body === null) return { action: 'none', line: 'No exploit proved a finding and there is no earlier Achilles comment, so nothing was posted on the pull request.' };
     if (earlier !== null) {
-      if (earlier.body === body) return { action: 'unchanged', line: 'The Credda comment on the pull request already says this.' };
+      if (earlier.body === body) return { action: 'unchanged', line: 'The Achilles comment on the pull request already says this.' };
       const r = await call(fetch, `${api}/repos/${repository}/issues/comments/${earlier.id}`, { ...opts, method: 'PATCH', body: { body } });
       if (r.status !== 200) return { action: 'failed', line: refused('updated', r) };
-      return { action: 'updated', line: `Updated the Credda comment on pull request #${number}.` };
+      return { action: 'updated', line: `Updated the Achilles comment on pull request #${number}.` };
     }
     const r = await call(fetch, `${api}/repos/${repository}/issues/${number}/comments`, { ...opts, method: 'POST', body: { body } });
     if (r.status !== 201) return { action: 'failed', line: refused('posted', r) };
-    return { action: 'posted', line: `Posted the Credda comment on pull request #${number}.` };
+    return { action: 'posted', line: `Posted the Achilles comment on pull request #${number}.` };
   } catch (error) {
     return { action: 'failed', line: `The pull request comment was not posted: ${oneLine(error?.name ?? 'Error')}. This run is unaffected.` };
   }

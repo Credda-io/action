@@ -104,15 +104,18 @@ import { DEFAULT_LABELS, deprecationWarning, matchLabel, parseLabels } from './l
 import {
   claimsSection,
   alsoThroughText,
+  classToken,
   codeSpan,
   exploitLanguage,
   extraProbeEnv,
   exercisedSentence,
   extraProbesLines,
   fenceFor,
+  findingIntro,
   findingPackage,
   LINE_BREAK,
   missedText,
+  nextSteps,
   nothingProvenText,
   oneLine,
   packageWords,
@@ -125,6 +128,7 @@ import {
   securityClaims,
   securityCounts,
   siteText,
+  summaryLead,
   unprovenSection,
   workspaceReach,
 } from './findings.mjs';
@@ -1115,7 +1119,7 @@ async function security() {
     // A fix inside one package of a workspace is attached, not proposed: opening those pull requests has not been run on a real runner yet.
     const packaged = Array.isArray(result?.fixes?.attempts) && result.fixes.attempts.some((a) => typeof a?.package === 'string');
     const baseRefusal = packaged
-      ? 'this is a workspace (monorepo) report, and Credda does not open pull requests for fixes inside a workspace package yet.'
+      ? 'this is a workspace (monorepo) report, and Achilles does not open pull requests for fixes inside a workspace package yet.'
       : process.env['GITHUB_HEAD_REF']
       ? 'this run scanned the merge commit of a pull request, so a branch cut from it would carry that merge. Run security on push to the branch to have fixes proposed.'
       : baseBranch === ''
@@ -1132,7 +1136,7 @@ async function security() {
     writeFileSync(fixDelivery, JSON.stringify(deliveryRecord({ fixes: result.fixes, ...fixed, openPullRequest, baseRefusal })), 'utf8');
     for (const b of fixed.broken) {
       const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(b.attempt.class)) ? b.attempt.class : 'an unnamed class';
-      console.log(`::error::The engine said FIX_PROVEN for ${cls} but ${b.why}. Nothing was proposed for it. This is a Credda failure.`);
+      console.log(`::error::The engine said FIX_PROVEN for ${cls} but ${b.why}. Nothing was proposed for it. This is an Achilles failure.`);
     }
   }
 
@@ -1198,7 +1202,10 @@ const SUMMARY_EXPLOIT_BUDGET = 512 * 1024;
 
 /** The job summary: each proven finding with the exploit that proved it, then what the run reached. */
 function securitySummary(findings, attempted, fuzzed, result) {
-  const lines = ['## Credda security', ''];
+  const lines = ['## Achilles security', ''];
+  // The answer first, then what to do, then the detail.
+  const lead = summaryLead(result);
+  if (lead !== null) lines.push(lead, '');
   // A run that proved nothing and reached little says so first, so "No exploit
   // succeeded" below cannot be read as a pass. The rule is limitedReach in findings.mjs.
   const warning = reachWarning(result);
@@ -1215,8 +1222,9 @@ function securitySummary(findings, attempted, fuzzed, result) {
       : '';
     lines.push(`${warning === null ? `**${exercisedSentence(ws)}**` : exercisedSentence(ws)}${missed}`, '');
   } else if (warning === null && (result.workspace?.total ?? 0) > 0) {
-    lines.push('**Credda scanned only the root of this workspace.** Its packages were not scanned, so this run says nothing about them. *What this run reached* names them.', '');
+    lines.push('**Achilles scanned only the root of this workspace.** Its packages were not scanned, so this run says nothing about them. *What this run reached* names them.', '');
   }
+  lines.push(...nextSteps(result));
   lines.push(
     `${ranText(attempted, fuzzed)} against this repository, ` +
       'each in a container with no network. Only findings an exploit proved are listed.',
@@ -1227,12 +1235,13 @@ function securitySummary(findings, attempted, fuzzed, result) {
     lines.push(nothingProvenText(securityClaims(result)?.total), '');
   } else {
     lines.push(`### ${findings.length} proven finding${findings.length === 1 ? '' : 's'}`, '');
-    for (const one of findings) {
+    for (const [i, one] of findings.entries()) {
+      lines.push(...findingIntro(one, i + 1, result));
       // The site's file name and the sentence come from the scanned repository,
       // so neither can form markup here: the path is a code span it cannot
       // close and the sentence is escaped. The class and CWE are engine tokens.
       const site = siteText(one.site, codeSpan);
-      const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(one.class)) ? one.class : 'UNNAMED_CLASS';
+      const cls = classToken(one.class);
       const cwe = /^CWE-[0-9]{1,5}$/.test(String(one.cwe)) ? one.cwe : '';
       const pkg = packageWords(oneLine(findingPackage(one, result)).slice(0, 200), codeSpan);
       lines.push(`- **${cls}**${cwe ? ` (${cwe})` : ''}${site ? ` ${site}` : ''}${pkg ? ` ${pkg}` : ''}`);

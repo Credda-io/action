@@ -143,8 +143,8 @@ export function fixesSummary({ fixes, usable, broken, delivery, openPullRequest,
       all.length === 0
         ? 'No finding was proven, so there was nothing to fix.'
         : `No fix was attempted for ${n === 1 ? 'the proven finding' : `the ${n} proven findings`} above. This is a workspace (monorepo) ` +
-          'report, and Credda attempts fixes on one package at a time. To have one attempted, scan that package on its own: ' +
-          'see *Monorepos* in the Credda action README. The findings above are unchanged.',
+          'report, and Achilles attempts fixes on one package at a time. To have one attempted, scan that package on its own: ' +
+          'see *Monorepos* in the Achilles action README. The findings above are unchanged.',
       '',
     );
     return lines.join('\n');
@@ -152,7 +152,7 @@ export function fixesSummary({ fixes, usable, broken, delivery, openPullRequest,
   if (fixes.modelBacked !== true) {
     lines.push(
       `No fix was attempted: the provider (${plain(fixes.provider, 60)}) is not model-backed and cannot write a patch. ` +
-        'To have Credda attempt fixes, pass your own model key: `anthropic-api-key`, or `model-api-key` with ' +
+        'To have Achilles attempt fixes, pass your own model key: `anthropic-api-key`, or `model-api-key` with ' +
         '`model-base-url`. The findings above are unchanged.',
       '',
     );
@@ -178,14 +178,14 @@ export function fixesSummary({ fixes, usable, broken, delivery, openPullRequest,
       const bad = broken.find((b) => b.attempt === a);
       const d = delivery.get(a);
       let note;
-      if (bad !== undefined) note = `Not offered: the engine said FIX_PROVEN but ${bad.why}. This is a Credda failure.`;
+      if (bad !== undefined) note = `Not offered: the engine said FIX_PROVEN but ${bad.why}. This is an Achilles failure.`;
       else if (!openPullRequest) {
         note = `The patch is in \`fix-patches\` (${plain(patchDir, 300)}). No pull request was opened: \`open-pull-request\` ` +
           'is off. Set it to `true` and grant `contents: write` and `pull-requests: write` to have one opened.';
       } else if (baseRefusal !== '') note = `No pull request was opened: ${baseRefusal} The patch is in \`fix-patches\`.`;
       else if (d === undefined) note = 'No pull request was attempted.';
       else if (d.outcome === 'opened') note = `Pull request opened${pullRequestUrl(d.url) === '' ? '' : `: ${pullRequestUrl(d.url)}`}. A person should review it before merging.`;
-      else if (d.outcome === 'already-proposed') note = `Credda already proposed this fix${pullRequestUrl(d.url) === '' ? '' : `: ${pullRequestUrl(d.url)}`}. This run pushed nothing over it.`;
+      else if (d.outcome === 'already-proposed') note = `Achilles already proposed this fix${pullRequestUrl(d.url) === '' ? '' : `: ${pullRequestUrl(d.url)}`}. This run pushed nothing over it.`;
       else if (d.outcome === 'not-attempted') note = d.message;
       else note = `No pull request was opened. ${d.message} ${plain(d.detail, 400)}`.trim();
       lines.push(`${head}. Gates: ${gates}.`, `  ${note}`, '');

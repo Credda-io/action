@@ -23,6 +23,20 @@ Not on `@v1` yet.
   npm scorecard 12 of 29 claims also fired on versions that were already fixed
   (engine `0b178cfe`, 2026-12-07, one run per mode).
 
+### Changed: the security job summary gives the answer first
+
+- **Before:** the summary opened with how many probes ran. A finding was the
+  engine's class name and sentence. A claim had a count and no place.
+- **Now:** it opens with what was proven, or that nothing was, then what to do
+  next. Each finding says in plain words what it is, what an attacker could do if
+  untrusted input reaches it, where it is, the usual fix and the command that
+  replays it. Each claim says where it is. The engine's own lines are all still
+  there. Security mode's summary, Slack headline and pull request comment say
+  Achilles where they said Credda.
+- **What to do:** nothing, unless a script of yours searches the summary or the
+  comment for `Credda security`. Outputs and the hidden `<!-- credda:security -->`
+  marker are unchanged.
+
 ## 2026-12-12: engine v0.1.31
 
 ### Changed: security mode reports PROVEN only when a separate witness run confirms it
