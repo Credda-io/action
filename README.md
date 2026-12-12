@@ -1809,6 +1809,9 @@ pr-comment.mjs             security mode with pr-comment on: the fingerprint, th
                            fork check, and the one comment it posts, edits or
                            leaves alone through the GitHub API, with a fetch
                            handed in. Imported by run.mjs; never a step of its own
+finding-identity.mjs       the one fingerprint of a proven finding, which the pull
+                           request comment, Linear and Jira all show. Imported by
+                           pr-comment.mjs and integrations.mjs; never a step
 sweep.mjs                  the sweep orchestration: discover, reproduce each
                            candidate up to max-candidates, and open a pull request
                            per verified fix through the shared delivery code.
@@ -1933,6 +1936,8 @@ test/fake-fetch.mjs        loaded only by that test with `--import`: sends each
                            came from
 .github/fixtures/security-workspace/  real workspace reports the engine wrote on
                            three public monorepos, and where they came from
+.github/fixtures/finding-identity/  real engine reports for the fingerprint tests,
+                           and the comments and issues filed before it
 .github/ISSUE_TEMPLATE/    the two reports worth having: an install that failed,
                            and a run whose report was wrong
 .github/CODEOWNERS         who reviews: the engineering owners
