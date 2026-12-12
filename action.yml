@@ -360,7 +360,11 @@ inputs:
       In security mode on a pull_request event, tell the proven findings this
       pull request introduced from the ones that were there before. Needs
       fetch-depth: 0 on actions/checkout. When something is proven, the code
-      before the pull request is scanned too, so the run takes longer. Gate on
+      before the pull request is scanned too, so that run takes nearly twice as
+      long: 104 to 105 seconds and not 58 to 59. Measured on 2026-12-12 with the
+      engine alone on one tiny package, three runs each, on a PC with 14 cores
+      that already had the sandbox image. Not measured on a GitHub runner or on a
+      large repository. When nothing is proven, nothing more is scanned. Gate on
       the security-new-or-unknown output, and read there what it cannot tell.
       Ignored on other events and by the other modes.
     default: "false"
