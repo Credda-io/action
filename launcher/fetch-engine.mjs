@@ -307,7 +307,7 @@ function licenceHelp(sent, url) {
  * is used here and nowhere else, is never written to a file, never logged, and
  * never sent anywhere except the URL the runner itself supplied.
  */
-export async function mintIdToken(env = process.env, fetchImpl = fetch) {
+export async function mintIdToken(env = process.env, fetchImpl = fetch, sleep = pause) {
   const url = env['ACTIONS_ID_TOKEN_REQUEST_URL'];
   const runnerToken = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'];
   if (!url || !runnerToken) {
@@ -317,25 +317,46 @@ export async function mintIdToken(env = process.env, fetchImpl = fetch) {
   const request = new URL(url);
   request.searchParams.set('audience', ENGINE_AUDIENCE);
 
-  const response = await fetchImpl(request.toString(), {
-    headers: { authorization: `Bearer ${runnerToken}`, accept: 'application/json' },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!response.ok) {
-    throw new Error(
-      `GitHub's OIDC provider answered ${response.status} when Achilles asked it for a token. ` +
-        'This is between the runner and GitHub; it is not a problem with your repository. Re-running the job usually clears it.',
-    );
-  }
-  const body = await response.json();
-  const value = body?.value;
-  if (typeof value !== 'string' || value === '') {
+  const ours = 'This is between the runner and GitHub; it is not a problem with your repository. Re-running the job usually clears it.';
+  // Retried as the download is. A token costs nothing to ask for twice, and one dropped connection is not a reason to fail a build.
+  for (let attempt = 1; ; attempt += 1) {
+    let status;
+    let value;
+    let failed = null;
+    try {
+      const response = await fetchImpl(request.toString(), {
+        headers: { authorization: `Bearer ${runnerToken}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      status = response.status;
+      if (response.ok) value = (await response.json())?.value;
+    } catch (error) {
+      failed = reasonFor(error);
+    }
+    if (typeof value === 'string' && value !== '') return value;
+
+    const retry = failed !== null || transient(status);
+    if (retry && attempt < ATTEMPTS) {
+      await sleep(attempt * 2000);
+      continue;
+    }
+    if (failed !== null) throw new Error(`Achilles could not get a token from GitHub's OIDC provider (${failed}). ${ours}`);
+    if (status < 200 || status > 299) throw new Error(`GitHub's OIDC provider answered ${status} when Achilles asked it for a token. ${ours}`);
     throw new Error("GitHub's OIDC provider returned no token value. Re-running the job usually clears it.");
   }
-  return value;
 }
 
 /* ------------------------------ the download ------------------------------ */
+
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** What stopped a request, on one line, with the network's own code when there is one: "fetch failed, ECONNREFUSED". */
+function reasonFor(error) {
+  // Node quotes the text it could not parse, and here that text can be a token.
+  if (error instanceof SyntaxError) return 'the answer was not JSON';
+  const code = error?.cause?.code ?? error?.code;
+  return `${String(error?.message ?? error).split('\n')[0]}${typeof code === 'string' ? `, ${code}` : ''}`;
+}
 
 /** Whether a status is worth retrying. A refusal never is; re-asking cannot change the answer. */
 function transient(status) {
@@ -352,11 +373,12 @@ function transient(status) {
  * service actually decided.
  */
 export async function download({ endpoint, version, licenseKey, token, fetchImpl = fetch, sleep }) {
-  const wait = sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+  const wait = sleep ?? pause;
   let lastTransient = null;
 
   for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
     let response;
+    let bytes = null;
     try {
       response = await fetchImpl(endpoint, {
         method: 'POST',
@@ -372,9 +394,13 @@ export async function download({ endpoint, version, licenseKey, token, fetchImpl
         }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      // Read inside the same `try`: a connection can drop half way through the body, and that is as transient as one that never opened.
+      if (response.ok) bytes = Buffer.from(await response.arrayBuffer());
     } catch (error) {
       lastTransient =
-        `Achilles could not reach its engine service at ${endpoint} (${error.message}). ` +
+        (response === undefined
+          ? `Achilles could not reach its engine service at ${endpoint} (${reasonFor(error)}). `
+          : `The download of the Achilles engine from ${endpoint} stopped part way (${reasonFor(error)}). `) +
         'This is an outage on our side or a network problem on the runner, not a problem with your repository.';
       if (attempt < ATTEMPTS) {
         await wait(attempt * 2000);
@@ -383,8 +409,7 @@ export async function download({ endpoint, version, licenseKey, token, fetchImpl
       throw new Error(lastTransient);
     }
 
-    if (response.ok) {
-      const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes !== null) {
       if (bytes.length === 0) throw new Error('Achilles received an empty engine archive.');
       if (bytes.length > MAX_ARCHIVE_BYTES) {
         throw new Error(

@@ -15,14 +15,15 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { extraProbeEnv, extraProbesLines, parseExtraProbes } from '../findings.mjs';
-import { download } from '../launcher/fetch-engine.mjs';
+import { extraProbeEnv, extraProbesLines, fitBody, fitMarkdown, parseExtraProbes } from '../findings.mjs';
+import { download, mintIdToken } from '../launcher/fetch-engine.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -407,5 +408,483 @@ describe('the end of a security run in the log', () => {
     const nothing = runSecurity({ report: { findings: [], probes: [{ id: 'A', class: 'A', verdict: 'CLEAN' }] } });
     assert.match(nothing.stdout, /^Nothing was proven\. Read the job summary: /m);
     assert.doesNotMatch(nothing.stdout, /^::warning/m);
+  });
+});
+
+/**
+ * run.mjs in any mode against a stand-in engine whose source is given. `steps`
+ * runs it again in the same job (the same RUNNER_TEMP), as a workflow that uses
+ * this action twice does, each time with its own engine source.
+ */
+const ENGINE_HEAD = "import { writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nconst args = process.argv.slice(2);\nconst opt = (n) => args[args.indexOf(n) + 1];\n";
+const LABELED = { action: 'labeled', label: { name: 'credda' }, issue: { number: 7, title: 't', body: 'b' }, repository: { private: false } };
+const CLEAN_REPORT = { schemaVersion: 1, engineVersion: '0.1.31', installed: true, findings: [], probes: [{ id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION', verdict: 'CLEAN' }], fuzz: { functions: 1, calls: 9 } };
+const writeReport = (report) => `writeFileSync(join(opt('--out'), 'security.json'), ${JSON.stringify(typeof report === 'string' ? report : JSON.stringify(report))});`;
+
+function runMode(mode, steps, env = {}, metering = null) {
+  const root = mkdtempSync(join(tmpdir(), 'credda-mode-'));
+  roots.push(root);
+  mkdirSync(join(root, 'engine', 'bundle'), { recursive: true });
+  mkdirSync(join(root, 'ws'));
+  writeFileSync(join(root, 'event.json'), JSON.stringify(LABELED));
+  if (metering !== null) writeFileSync(join(root, 'engine', 'bundle', 'metering.mjs'), metering);
+  let last;
+  for (const source of [steps].flat()) {
+    writeFileSync(join(root, 'engine', 'bundle', 'reef.mjs'), ENGINE_HEAD + source);
+    for (const f of ['summary.md', 'output']) writeFileSync(join(root, f), '');
+    const r = spawnSync(process.execPath, [join(ROOT, 'run.mjs')], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      env: {
+        PATH: process.env.PATH, CREDDA_MODE: mode, CREDDA_ACTION_ROOT: ROOT, CREDDA_ENGINE_ROOT: join(root, 'engine'), CREDDA_METERING_URL: '',
+        GITHUB_WORKSPACE: join(root, 'ws'), RUNNER_TEMP: join(root, 'tmp'), GITHUB_OUTPUT: join(root, 'output'), GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
+        GITHUB_REPOSITORY: 'acme/widgets', GITHUB_RUN_ID: '42', GITHUB_EVENT_PATH: join(root, 'event.json'), ...env,
+      },
+    });
+    const output = readFileSync(join(root, 'output'), 'utf8');
+    const outputs = Object.fromEntries(output.split('\n').filter((l) => l !== '').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    last = { ...r, root, outputs, summary: readFileSync(join(root, 'summary.md'), 'utf8'), annotations: r.stdout.split('\n').filter((l) => /^::(?:error|warning)/.test(l)) };
+  }
+  return last;
+}
+
+const INVESTIGATED = "if (args[0] === 'investigate') writeFileSync(opt('--out'), JSON.stringify({ investigationId: 'inv_1', outcome: 'SOME_OUTCOME', establishedSomething: true }));";
+const REPORTS = "else process.stdout.write('# The report\\n');";
+
+describe('a result left by an earlier step of the same job', () => {
+  it('investigate: an engine that writes no result is red, and the old report is not posted again', () => {
+    const r = runMode('investigate', [`${INVESTIGATED} ${REPORTS}`, `if (args[0] === 'investigate') process.exit(1); ${REPORTS}`]);
+    assert.equal(r.status, 1, r.summary);
+    assert.equal(r.outputs['should-post'], undefined);
+    assert.match(r.annotations.join('\n'), /^::error::Credda did not record a result/m);
+  });
+  it('security: an engine that exits 0 and writes no report is red', () => {
+    const r = runMode('security', [writeReport(CLEAN_REPORT), '']);
+    assert.equal(r.status, 1, r.summary);
+    assert.equal(r.outputs['security-findings'], undefined);
+  });
+  it('security with fix: fix-patches holds the patches of this run only', () => {
+    const fixes = (cls) => `const patchFile = join(opt('--out'), 'fix-${cls}.patch'); writeFileSync(patchFile, 'diff ${cls}\\n');
+      writeFileSync(join(opt('--out'), 'security.json'), JSON.stringify({ ...${JSON.stringify(CLEAN_REPORT)}, fixes: { modelBacked: true, provider: 'p', attempts: [{ status: 'FIX_PROVEN', verdict: 'FIX_PROVEN', class: '${cls}', language: 'javascript', findings: [], gates: [{ gate: 'exploit', status: 'PASS' }], patchFile }] } }));`;
+    const r = runMode('security', [fixes('CLASS_A'), fixes('CLASS_B')], { CREDDA_FIX: 'true' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readdirSync(r.outputs['fix-patches']), ['fix-CLASS_B.md', 'fix-CLASS_B.patch']);
+  });
+  it('sweep: the candidates of an earlier step are not investigated as this run\'s', () => {
+    const r = runMode('sweep', ["if (args[0] === 'discover') writeFileSync(join(opt('--out'), '01-old.md'), 'c');", '']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.outputs.candidates, '0');
+  });
+});
+
+describe('an engine that did not finish', () => {
+  for (const mode of ['discover', 'sweep', 'security']) {
+    it(`${mode}: stopped by the runner is red, and the annotation and the summary say so`, () => {
+      const r = runMode(mode, "process.kill(process.pid, 'SIGKILL');");
+      assert.equal(r.status, 1);
+      assert.match(r.annotations.join('\n'), /^::error::The Achilles engine was stopped by SIGKILL before it finished, so nothing is reported\. This is not a result about your code\./);
+      assert.match(r.summary, /### Achilles did not finish/);
+    });
+    it(`${mode}: a failing exit is red, and the annotation and the summary say so`, () => {
+      const r = runMode(mode, "console.error('::error::forged'); process.exit(2);");
+      assert.equal(r.status, 1);
+      assert.match(r.stdout, /^::error::Achilles (?:discovery|security) did not finish \(exit 2\), so nothing is reported\./m);
+      assert.match(r.summary, /### Achilles did not finish/);
+      if (mode === 'security') return; // its stderr goes straight to the log, between the same two commands
+      const lines = r.stdout.split('\n');
+      const open = lines.findIndex((l) => l.startsWith('::stop-commands::'));
+      const at = lines.indexOf('::error::forged');
+      assert.ok(open !== -1 && at > open && lines.indexOf(`::${lines[open].slice('::stop-commands::'.length)}::`) > at, r.stdout);
+    });
+  }
+});
+
+const finishedEvent = (extra) => `console.log(JSON.stringify(${JSON.stringify({ type: 'discovery.finished', filesRead: 40, filesUnread: 0, truncated: false, executionGated: 0, ...extra })}));`;
+
+describe('discover says what it did not read', () => {
+  it('a walk that stopped at the cap is not reported as a whole repository with nothing in it', () => {
+    const r = runMode('discover', finishedEvent({ filesRead: 4000, truncated: true }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.summary, /\*\*This repository was not read in full\.\*\* Achilles read 4000 JavaScript or TypeScript files\. In a large repository, a higher `max-files` reads more\./);
+  });
+  it('files it could not open are counted', () => {
+    assert.match(runMode('discover', finishedEvent({ filesUnread: 3, truncated: true })).summary, /Achilles read 40 JavaScript or TypeScript files and could not open 3\./);
+  });
+  it('an empty workspace is a warning, and never "the shapes were not seen"', () => {
+    const r = runMode('discover', finishedEvent({ filesRead: 0 }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.annotations.join('\n'), /^::warning::The workspace is empty, so Achilles checked nothing\. This job is green, and it is not a pass\./);
+    assert.match(r.summary, /\*\*The workspace is empty, so Achilles checked nothing\.\*\*/);
+    assert.doesNotMatch(r.summary, /No candidate was written/);
+  });
+  it('a Python repository: the engine counts 0 files and still finds, so the run never says nothing was checked', () => {
+    // What engine main wrote on 2026-12-12 for a pyproject.toml and one module: filesRead counts JavaScript and TypeScript only.
+    const found = `writeFileSync(join(args[1], 'm.py'), ''); console.log(JSON.stringify(${JSON.stringify({ type: 'discovery.candidate', standing: 'STATED', class: 'MUTABLE_DEFAULT_ARGUMENT', title: 'T', file: 'm.py', line: 1 })}));`;
+    for (const mode of ['discover', 'sweep']) {
+      const r = runMode(mode, `if (args[0] === 'discover') { ${found} ${finishedEvent({ filesRead: 0 })} }`);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(r.annotations, [], mode);
+      assert.doesNotMatch(r.summary, /checked nothing|Read 0 files/, mode);
+      assert.match(r.summary, /\*\*Achilles read no JavaScript or TypeScript file\.\*\* It also reads some other languages/, mode);
+      if (mode === 'discover') assert.match(r.summary, /### 1 settled by reading/);
+    }
+  });
+  it('a whole repository read says none of this', () => {
+    const r = runMode('discover', finishedEvent({}));
+    assert.deepEqual(r.annotations, []);
+    assert.doesNotMatch(r.summary, /not read in full|read no |is empty/);
+    assert.match(r.summary, /No candidate was written/);
+  });
+});
+
+describe('sweep says what it checked', () => {
+  const two = `if (args[0] === 'discover') { for (const n of ['01-a.md', '02-b.md']) writeFileSync(join(opt('--out'), n), 'c'); ${finishedEvent({})} }`;
+  it('a candidate the engine failed on has no result, and is never "reproduced"', () => {
+    const r = runMode('sweep', `${two} else process.exit(1);`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.summary, /### 2 with no result\n\nAchilles failed on these candidates, so this run gives no result for them\./);
+    assert.doesNotMatch(r.summary, /reproduced|no fix proven/);
+  });
+  it('an investigation that could run nothing is listed with its outcome, and not called reproduced', () => {
+    const r = runMode('sweep', `${two} else writeFileSync(opt('--out'), JSON.stringify({ investigationId: 'i', outcome: 'NO_CHECK', delivery: { deliverable: false, reason: 'nothing ran' } }));`);
+    assert.match(r.summary, /### 2 investigated, no fix proven/);
+    assert.match(r.summary, /`01-a\.md` \(NO_CHECK\)/);
+    assert.doesNotMatch(r.summary, /were reproduced|2 reproduced/);
+  });
+  it('a walk that stopped early, and a walk of no files, are said', () => {
+    assert.match(runMode('sweep', finishedEvent({ filesRead: 4000, truncated: true })).summary, /not read in full\.\*\* Achilles read 4000 JavaScript or TypeScript files\./);
+    const none = runMode('sweep', finishedEvent({ filesRead: 0 }));
+    assert.match(none.annotations.join('\n'), /The workspace is empty, so Achilles checked nothing/);
+    assert.doesNotMatch(none.summary, /No candidate was written/);
+  });
+});
+
+describe('code scanning is updated only by a run that tested the code', () => {
+  const withSarif = (report) => `${writeReport(report)} writeFileSync(join(opt('--out'), 'security.sarif'), '{"runs":[{"results":[]}]}');`;
+  const notInstalled = { ...CLEAN_REPORT, installed: false, probes: [{ id: 'P', class: 'P', verdict: 'ABSTAINED', site: { kind: 'package', file: 'package.json' } }], fuzz: { functions: 0, calls: 0 } };
+  it('a run that could not exercise the code uploads nothing, so GitHub does not close earlier alerts as fixed', () => {
+    const r = runMode('security', withSarif(notInstalled), { CREDDA_UPLOAD_SARIF: 'true' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.outputs['sarif-upload'], 'false');
+    assert.notEqual(r.outputs['sarif-path'], '', 'the file is still named for the caller');
+    assert.match(r.summary, /\*\*Code scanning was not updated\.\*\*/);
+    assert.doesNotMatch(runMode('security', withSarif(notInstalled), { CREDDA_UPLOAD_SARIF: 'false' }).summary, /Code scanning was not updated/);
+  });
+  it('a run that tested the code uploads, proven or not', () => {
+    const r = runMode('security', withSarif(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: 'true' });
+    assert.equal(r.outputs['sarif-upload'], 'true');
+    assert.doesNotMatch(r.summary, /Code scanning was not updated/);
+    assert.equal(runMode('security', writeReport(CLEAN_REPORT)).outputs['sarif-upload'], 'false', 'no file, no upload');
+  });
+  it('a fixed finding closes: the probe that proved it now answers CLEAN, in a package with no function to fuzz', () => {
+    const probe = (verdict) => [{ id: 'PATH_TRAVERSAL', class: 'PATH_TRAVERSAL', verdict, site: { kind: 'package', file: 'package.json' } }];
+    const run = (over) => runMode('security', withSarif({ ...CLEAN_REPORT, fuzz: { functions: 0, calls: 0 }, ...over }), { CREDDA_UPLOAD_SARIF: 'true' });
+    const fixed = run({ probes: probe('CLEAN') });
+    assert.match(fixed.summary, /could not exercise/, 'the reach warning is unchanged');
+    assert.equal(fixed.outputs['sarif-upload'], 'true');
+    assert.doesNotMatch(fixed.summary, /Code scanning was not updated/);
+    for (const verdict of ['ABSTAINED', 'TIMED_OUT', 'CRASHED', 'NOT_RUN']) assert.equal(run({ probes: probe(verdict) }).outputs['sarif-upload'], 'false', verdict);
+    assert.equal(run({ probes: probe('CLEAN'), installed: false }).outputs['sarif-upload'], 'false', 'a failed install');
+    assert.equal(run({ probes: [{ ...probe('CLEAN')[0], site: { kind: 'source', file: 'a.js', line: 1 } }] }).outputs['sarif-upload'], 'false', 'a pattern read from source');
+  });
+  it('a workspace: no package exercised uploads nothing, some exercised uploads', () => {
+    const ws = (exercised) => ({ ...CLEAN_REPORT, installed: false, workspaceScan: { total: 2, considered: 2, scanned: 2, exercised, cap: 10, notTested: exercised === 0 ? ['a', 'b'] : ['b'], overCap: [] }, packages: [{ path: 'a', scope: 'full' }, { path: 'b', scope: 'full' }] });
+    assert.equal(runMode('security', withSarif(ws(0)), { CREDDA_UPLOAD_SARIF: 'true' }).outputs['sarif-upload'], 'false');
+    assert.equal(runMode('security', withSarif(ws(1)), { CREDDA_UPLOAD_SARIF: 'true' }).outputs['sarif-upload'], 'true');
+  });
+  it('the upload step reads that answer', () => {
+    const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
+    const at = yml.indexOf('- name: Upload proven findings to code scanning');
+    assert.match(yml.slice(at, yml.indexOf('continue-on-error', at)), /\n      if: inputs\.mode == 'security' && inputs\.upload-sarif == 'true' && steps\.credda\.outputs\.sarif-upload == 'true'\n/);
+  });
+});
+
+describe('a security.json that holds no findings list is red, never "0 findings"', () => {
+  for (const [name, text] of [['empty', ''], ['cut short', '{"findings":[{"id":'], ['null', 'null'], ['an array', '[]'], ['{}', '{}'], ['another shape', '{"schemaVersion":9,"results":[1],"probes":[]}']]) {
+    it(name, () => {
+      const r = runMode('security', writeReport(text));
+      assert.equal(r.status, 1, r.summary);
+      assert.equal(r.outputs['security-findings'], undefined);
+      assert.match(r.annotations.join('\n'), /^::error::Achilles security wrote a result /);
+    });
+  }
+});
+
+describe('fitMarkdown', () => {
+  it('leaves text that fits alone, and cuts the rest at a line end with the note outside any fence or <details>', () => {
+    assert.equal(fitMarkdown('a\nb', 10, 'cut'), 'a\nb');
+    const text = `# Report\n\n<details><summary>x</summary>\n\n\`\`\`\`js\n${'code();\n'.repeat(500)}\`\`\`\`\n\n</details>\n`;
+    const out = fitMarkdown(text, 1000, 'The rest was cut.');
+    assert.ok(out.length <= 1000, String(out.length));
+    assert.match(out, /\ncode\(\);\n````\n<\/details>\n\nThe rest was cut\.\n$/);
+  });
+  it('one line over the limit keeps a piece of it', () => {
+    const out = fitMarkdown('x'.repeat(5000), 1000, 'cut');
+    assert.ok(out.length <= 1000 && out.startsWith('xxx') && out.endsWith('cut\n'));
+  });
+  it('a fence inside a list item is closed inside it, so the note is not read as code', () => {
+    const out = fitMarkdown(`- **X**\n\n  \`\`\`js\n${'  code();\n'.repeat(400)}  \`\`\`\n`, 1000, 'cut');
+    assert.match(out, /\n {2}code\(\);\n {2}```\n\ncut\n$/);
+  });
+  it('every open <details> is closed, whatever its attributes, so the note is never folded away', () => {
+    const out = fitMarkdown(`<details open><summary>a</summary>\n\n<details><summary>b</summary>\n\n${'text\n'.repeat(400)}`, 1000, 'cut');
+    assert.match(out, /\ntext\n<\/details><\/details>\n\ncut\n$/);
+  });
+  it('inline code that starts a line with three backticks opens no fence', () => {
+    assert.match(fitMarkdown(`\`\`\`one\`\`\` is code\n\n${'text\n'.repeat(400)}`, 1000, 'cut'), /\ntext\n\ncut\n$/);
+  });
+  it('a character of two units is never cut in half', () => {
+    for (const lead of ['', 'a', 'ab']) assert.ok(fitMarkdown(lead + '\u{1F600}'.repeat(5000), 1000, 'cut').isWellFormed(), lead);
+  });
+});
+
+describe('a job summary GitHub would refuse for its size', () => {
+  const LIMIT = 1024 * 1024;
+  const many = (n, extra = {}) => Array.from({ length: n }, (_, i) => ({
+    id: `PROTOTYPE_POLLUTION@src/f${i}.js:${i}`, class: 'PROTOTYPE_POLLUTION', cwe: 'CWE-1321', language: 'javascript', site: { kind: 'source', file: `src/f${i}.js`, line: i + 1 },
+    sentence: `merge${i} leaves a property on Object.prototype. ${'detail '.repeat(60)}`, program: 'x();\n'.repeat(400), ...extra,
+  }));
+  it('1,000 findings: fits, counts every finding, says how many are not shown, and still says what was reached', () => {
+    const r = runMode('security', writeReport({ ...CLEAN_REPORT, findings: many(1000) }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(Buffer.byteLength(r.summary) < LIMIT, String(Buffer.byteLength(r.summary)));
+    assert.equal(r.outputs['security-findings'], '1000');
+    assert.match(r.summary, /### 1000 proven findings/);
+    const shown = r.summary.match(/^#### \d+\. /gm).length;
+    assert.ok(shown > 50);
+    assert.match(r.summary, new RegExp(`\\*\\*${1000 - shown} more proven findings are not shown here,\\*\\*`));
+    assert.match(r.summary, /### What this run reached/);
+  });
+  it('an exploit program is measured in bytes as it is written, not in characters', () => {
+    for (const program of ['中'.repeat(500_000), '\n'.repeat(500_000)]) {
+      const r = runMode('security', writeReport({ ...CLEAN_REPORT, findings: many(1, { program }) }));
+      assert.ok(Buffer.byteLength(r.summary) < LIMIT, String(Buffer.byteLength(r.summary)));
+      assert.match(r.summary, /The exploit is in the SARIF file/);
+    }
+  });
+  it('any other mode is cut at the limit, with a note', () => {
+    const r = runMode('investigate', `${INVESTIGATED} else process.stdout.write('line of a report\\n'.repeat(90000));`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(Buffer.byteLength(r.summary) < LIMIT);
+    assert.match(r.summary, /\*\*The rest of this summary was cut\.\*\*/);
+  });
+});
+
+describe('a comment or pull request body GitHub would refuse for its length', () => {
+  it('investigate: the body is cut to fit and links the run, and report-path keeps the whole report', () => {
+    const r = runMode('investigate', `${INVESTIGATED} else process.stdout.write('line of a report\\n'.repeat(5000));`);
+    assert.equal(r.status, 0, r.stderr);
+    const body = readFileSync(r.outputs['body-path'], 'utf8');
+    assert.ok(body.length <= 65_536, String(body.length));
+    assert.match(body, /The full text is on the job summary of \[this run\]\(https:\/\/github\.com\/acme\/widgets\/actions\/runs\/42\)/);
+    assert.ok(readFileSync(r.outputs['report-path'], 'utf8').length > 80_000);
+    assert.ok(r.summary.length > 80_000);
+  });
+  it('triage: the job summary holds the whole reply, as the cut comment says it does', () => {
+    const root = mkdtempSync(join(tmpdir(), 'credda-opened-'));
+    roots.push(root);
+    const opened = join(root, 'event.json');
+    writeFileSync(opened, JSON.stringify({ action: 'opened', issue: { number: 7, title: 't', body: 'b' }, repository: { private: false } }));
+    const r = runMode('triage', "process.stdout.write('line of a reply\\n'.repeat(5000) + 'THE END\\n'); process.exitCode = 6;", { GITHUB_EVENT_PATH: opened });
+    assert.equal(r.status, 0, r.stderr);
+    const body = readFileSync(r.outputs['body-path'], 'utf8');
+    assert.ok(body.length <= 65_536 && !body.includes('THE END'));
+    assert.match(body, /The full text is on the job summary/);
+    assert.match(r.summary, /THE END/);
+  });
+  it('a cut pull request body does not send the reader to a job summary that lacks the text', () => {
+    const out = fitBody('line\n'.repeat(20000), 'https://x.test/1', false);
+    assert.ok(out.length <= 65_536);
+    assert.match(out, /\*\*The rest was cut,\*\* because GitHub limits the length of this text\. It was written by \[this run\]\(https:\/\/x\.test\/1\)\./);
+    for (const file of ['sweep.mjs', 'security-fix.mjs']) assert.match(readFileSync(join(ROOT, file), 'utf8'), /, runUrl\(\), false\)/, file);
+  });
+  it('a short report is posted as it is', () => {
+    const r = runMode('investigate', `${INVESTIGATED} ${REPORTS}`);
+    assert.equal(readFileSync(r.outputs['body-path'], 'utf8'), readFileSync(r.outputs['report-path'], 'utf8'));
+  });
+});
+
+describe('an input that is blank, misspelt or of the wrong type', () => {
+  const posts = (comment) => runMode('investigate', `${INVESTIGATED} ${REPORTS}`, { CREDDA_COMMENT: comment });
+  it('comment: no, off and a typo post nothing and say so; True and FALSE are read as written', () => {
+    for (const v of ['no', 'off', 'flase']) {
+      const r = posts(v);
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.outputs['should-post'], 'false', v);
+      assert.ok(r.annotations.includes(`::warning::The \`comment\` input is "${v}", which is not true, always or false, so nothing is posted. The job summary has the full text.`), r.stdout);
+    }
+    for (const v of ['yes', 'On', '1']) {
+      const r = posts(v);
+      assert.equal(r.outputs['should-post'], 'true', `${v} posts on @v1 today, and still does`);
+      assert.ok(r.annotations.includes(`::warning::The \`comment\` input is "${v}", which is not true, always or false, so it is read as true.`), r.stdout);
+    }
+    for (const [v, post] of [['', 'true'], ['true', 'true'], ['True', 'true'], ['always', 'true'], ['FALSE', 'false'], ['false', 'false']]) {
+      const r = posts(v);
+      assert.equal(r.outputs['should-post'], post, v);
+      assert.deepEqual(r.annotations, [], v);
+    }
+  });
+  it('an on/off input: only true is on, as on @v1 today; True and yes are off and named, blank is the default', () => {
+    const kept = (v) => runMode('security', writeReport(CLEAN_REPORT), { CREDDA_KEEP_REPORT: v });
+    assert.notEqual(kept('true').outputs['security-report-path'], '');
+    for (const v of ['True', 'yes']) {
+      const r = kept(v);
+      assert.equal(r.outputs['security-report-path'], '', v);
+      assert.deepEqual(r.annotations, [`::warning::The \`keep-report\` input is "${v}", so it is off. To turn it on, write 'true' in lower case.`]);
+    }
+    for (const v of ['', 'false', 'False', 'no', 'off', '0']) assert.deepEqual(kept(v).annotations, [], `${v} is off, and off is what it says`);
+  });
+  it('open-pull-request: True stays a warning, because a job with no contents: write would turn red at the push', () => {
+    const proven = `if (args[0] === 'investigate') writeFileSync(opt('--out'), JSON.stringify({ investigationId: 'i', outcome: 'O', establishedSomething: true, delivery: { deliverable: true, reason: 'r' } })); else process.stdout.write('text\\n');`;
+    const deliver = (v) => runMode('investigate', proven, { CREDDA_OPEN_PULL_REQUEST: v });
+    assert.equal(deliver('true').outputs.deliver, 'true');
+    const r = deliver('True');
+    assert.equal(r.outputs.deliver, 'false');
+    assert.match(r.annotations.join('\n'), /^::warning::The `open-pull-request` input is "True", so it is off\./);
+  });
+  it('upload-sarif: blank switches the upload off, and says so', () => {
+    assert.match(runMode('security', writeReport(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: '' }).annotations.join('\n'), /The `upload-sarif` input is blank, so it is off\./);
+    assert.deepEqual(runMode('security', writeReport(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: 'True' }).annotations, [], 'the step uploads for True');
+  });
+  it('a value with a line break cannot write a second workflow command', () => {
+    const r = runMode('security', writeReport(CLEAN_REPORT), { CREDDA_KEEP_REPORT: 'x\n::error::forged' });
+    assert.ok(!r.stdout.split('\n').some((l) => l.startsWith('::error::forged')), r.stdout);
+  });
+  it('max-candidates: 0 and a word fall back to 3, and say so', () => {
+    for (const v of ['0', 'two', '-1']) {
+      assert.match(runMode('sweep', finishedEvent({}), { CREDDA_MAX_CANDIDATES: v }).annotations.join('\n'), new RegExp(`The \`max-candidates\` input is "${v}", which is not a whole number above 0, so 3 is used\\.`));
+    }
+    assert.deepEqual(runMode('sweep', finishedEvent({}), { CREDDA_MAX_CANDIDATES: '5' }).annotations, []);
+  });
+});
+
+/** The shell of one step of action.yml, as the runner gives it to bash. */
+function stepScript(name) {
+  const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
+  const at = yml.indexOf(`- name: ${name}`);
+  assert.ok(at > 0, `step ${name} exists`);
+  return /\n      run: \|\n((?:        .*\n|\n)+)/.exec(yml.slice(at))[1].replace(/^        /gm, '');
+}
+
+describe('the step that posts the comment (action.yml)', () => {
+  const script = stepScript('Post the comment');
+  const post = (ghExit) => {
+    const root = mkdtempSync(join(tmpdir(), 'credda-post-'));
+    roots.push(root);
+    writeFileSync(join(root, 'gh'), `#!/bin/sh\necho "$@" > ${join(root, 'args')}\n[ ${ghExit} = 0 ] || echo 'HTTP 403: Resource not accessible by integration' >&2\nexit ${ghExit}\n`, { mode: 0o755 });
+    writeFileSync(join(root, 'summary'), '');
+    const r = spawnSync('bash', ['-eo', 'pipefail', '-c', script], { encoding: 'utf8', env: { PATH: `${root}:${process.env.PATH}`, ISSUE_NUMBER: '7', GITHUB_REPOSITORY: 'acme/widgets', BODY_PATH: '/tmp/body.md', GITHUB_STEP_SUMMARY: join(root, 'summary') } });
+    return { ...r, args: readFileSync(join(root, 'args'), 'utf8').trim(), summary: readFileSync(join(root, 'summary'), 'utf8') };
+  };
+  it('a refused post is red, names the permission, and the summary says the comment was not posted', () => {
+    const r = post(1);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /^::error::The Achilles comment on issue #7 could not be posted\..*'issues: write'/m);
+    assert.match(r.summary, /### The comment was not posted/);
+  });
+  it('a post that worked says nothing more', () => {
+    const r = post(0);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.args, 'issue comment 7 --repo acme/widgets --body-file /tmp/body.md');
+    assert.equal(r.stdout + r.summary, '');
+  });
+  it('the job summary does not claim the comment before it is posted', () => {
+    assert.doesNotMatch(runMode('investigate', `${INVESTIGATED} ${REPORTS}`).summary, /was posted/);
+  });
+});
+
+describe('a run that gave the customer nothing is not counted', () => {
+  const METER = "export const buildRunReport = async (f) => f; export const reportRun = async (r) => { console.log('RECEIPT ' + r.outcome); return { entitlement: 'ok', recorded: true }; }; export const declineRepliesAllowed = () => true;";
+  const receipts = (rest) => runMode('investigate', `${INVESTIGATED} ${rest}`, { CREDDA_METERING_URL: 'https://meter.test/v1/runs' }, METER);
+  it('investigate: no receipt when the report could not be rendered, one when it was', () => {
+    const failed = receipts('else process.exit(1);');
+    assert.equal(failed.status, 1);
+    assert.doesNotMatch(failed.stdout, /RECEIPT/);
+    assert.equal(receipts(REPORTS).stdout.match(/RECEIPT SOME_OUTCOME/g).length, 1);
+  });
+});
+
+describe('a Linear or Jira destination with only some of its inputs', () => {
+  const run = (set) => runMode('security', writeReport(CLEAN_REPORT), { CREDDA_TRACKER_INPUTS_SET: set });
+  it('names each input that is missing, in the log and on the summary', () => {
+    // The runner leaves a space for each input that is empty.
+    const linear = run(' linear-team-id    ');
+    assert.deepEqual(linear.annotations, ["::warning::Achilles files nothing in Linear: `linear-api-key` is empty. If a secret fills it, check the secret's name, and that this job may read it."]);
+    assert.match(linear.summary, /\*\*Achilles files nothing in Linear: `linear-api-key` is empty\./);
+    assert.match(run('jira-base-url jira-project-key').annotations.join('\n'), /nothing in Jira: `jira-email`, `jira-api-token` are empty\./);
+  });
+  it('says nothing for a destination with every input, or none', () => {
+    for (const set of ['', '     ', 'linear-api-key linear-team-id', 'jira-base-url jira-email jira-api-token jira-project-key']) assert.deepEqual(run(set).annotations, [], set);
+  });
+  it('action.yml passes the name of each input its step needs, and never a value', () => {
+    const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
+    const block = /CREDDA_TRACKER_INPUTS_SET: >-\n((?: {10}.*\n)+)/.exec(yml)[1];
+    for (const name of ['linear-api-key', 'linear-team-id', 'jira-base-url', 'jira-email', 'jira-api-token', 'jira-project-key']) {
+      assert.ok(block.includes(`\${{ inputs.${name} != '' && '${name}' || '' }}`), name);
+    }
+  });
+});
+
+describe('discover with an odd file name', () => {
+  it('a backtick or a line break in a path cannot close its code span', () => {
+    const row = (standing) => `console.log(JSON.stringify(${JSON.stringify({ type: 'discovery.candidate', standing, class: 'C', title: 'T', file: 'src/a`<img src=x>\n# h.js', line: 3 })}));`;
+    const r = runMode('discover', `${row('STATED')} ${row('PROPOSED')} ${finishedEvent({})}`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.summary.split('\n').filter((l) => l === '  ``src/a`<img src=x> # h.js:3``').length, 2, r.summary);
+  });
+});
+
+describe('the engine fetch on a bad network', () => {
+  /** Runs `use(url)` against a local server whose answer to request n is `answer(n, res)`. */
+  const against = async (answer, use) => {
+    let n = 0;
+    const server = createServer((req, res) => answer((n += 1), res));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const got = await use(`http://127.0.0.1:${server.address().port}/`).then((value) => ({ value }), (error) => ({ error: error.message }));
+      return { ...got, requests: n };
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
+  };
+  const now = async () => {};
+  const fetchEngine = (url) => download({ endpoint: url, version: 'v0.1.31', licenseKey: '', token: 't', sleep: now });
+  const mint = (url) => mintIdToken({ ACTIONS_ID_TOKEN_REQUEST_URL: `${url}?a=1`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'runner-secret' }, fetch, now);
+  const cut = (res) => {
+    res.writeHead(200, { 'content-length': '1000' });
+    res.write('x'.repeat(300));
+    setTimeout(() => res.destroy(), 10);
+  };
+
+  it('a download that stops half way is tried again, and says what happened when it never finishes', async () => {
+    const once = await against((n, res) => (n === 1 ? cut(res) : res.end('y'.repeat(1000))), fetchEngine);
+    assert.equal(once.value?.length, 1000, once.error);
+    const always = await against((n, res) => cut(res), fetchEngine);
+    assert.equal(always.requests, 3);
+    assert.match(always.error, /^The download of the Achilles engine from http:\S+ stopped part way \(.+\)\. This is an outage on our side or a network problem on the runner, not a problem with your repository\.$/);
+  });
+  it('a refusal is still never retried', async () => {
+    const r = await against((n, res) => res.writeHead(403).end('{"message":"no"}'), fetchEngine);
+    assert.equal(r.requests, 1);
+    assert.equal(r.error, 'Achilles could not start: no');
+  });
+  it('a token request that drops or answers 503 is tried again', async () => {
+    for (const first of [(res) => res.destroy(), (res) => res.writeHead(503).end()]) {
+      const r = await against((n, res) => (n === 1 ? first(res) : res.end('{"value":"tok"}')), mint);
+      assert.deepEqual(r, { value: 'tok', requests: 2 });
+    }
+  });
+  it('a token request that never works names GitHub, not "fetch failed" alone, and never the runner token', async () => {
+    const dropped = await against((n, res) => res.destroy(), mint);
+    assert.equal(dropped.requests, 3);
+    assert.match(dropped.error, /^Achilles could not get a token from GitHub's OIDC provider \(fetch failed, \w+\)\. This is between the runner and GitHub/);
+    const refused = await against((n, res) => res.writeHead(403).end(), mint);
+    assert.equal(refused.requests, 1);
+    assert.match(refused.error, /^GitHub's OIDC provider answered 403 /);
+    assert.ok(!`${dropped.error}${refused.error}`.includes('runner-secret'));
+    const garbled = await against((n, res) => res.end('eyTOKEN'), mint);
+    assert.match(garbled.error, /\(the answer was not JSON\)/);
+    assert.ok(!garbled.error.includes('eyTOKEN'));
   });
 });

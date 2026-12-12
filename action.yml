@@ -262,7 +262,10 @@ inputs:
     # because the findings are already on the job summary.
     description: >-
       In security mode, upload proven findings to GitHub code scanning as SARIF.
-      'false' keeps them on the job summary only. Ignored by the other modes.
+      'false' keeps them on the job summary only. A run that tested nothing
+      uploads nothing, so GitHub does not mark earlier alerts as fixed. A run
+      that tested only part of the code does upload, and GitHub may then mark an
+      alert in the untested part as fixed. Ignored by the other modes.
     default: "true"
   fix:
     # Security mode only, and off by default. Passes --fix to `credda security`:
@@ -571,7 +574,7 @@ inputs:
     # comment that does not exist, and the thing that would have to be invented
     # to give it one is the generic disclaimer this whole product refuses to
     # post.
-    description: "'true' to comment when something was established, 'always' to comment regardless, 'false' never."
+    description: "'true' to comment when something was established, 'always' to comment regardless, 'false' never. 'yes', 'on' and '1' are read as 'true', and any other value posts nothing. Both give a warning."
     default: 'true'
   open-pull-request:
     # OFF BY DEFAULT, AND THAT IS NOT A TUNING CHOICE.
@@ -787,7 +790,7 @@ outputs:
     description: Investigate mode only. Terminal outcome, e.g. REPRODUCED_AND_DIAGNOSED or NO_RUNNABLE_CHECK.
     value: ${{ steps.credda.outputs.outcome }}
   should-post:
-    description: Whether the report comment was posted on the issue. One predicate, computed in run.mjs. Always false in discover, sweep and security; security mode's pr-comment does not use it.
+    description: Whether this run posts the report comment on the issue. One predicate, computed in run.mjs before the post; if GitHub refuses the post, the job is red. Always false in discover, sweep and security; security mode's pr-comment does not use it.
     value: ${{ steps.credda.outputs.should-post }}
   established:
     description: >-
@@ -979,6 +982,18 @@ runs:
         # Security mode's keep-report; run.mjs copies the report files and names
         # the directory in security-report-path.
         CREDDA_KEEP_REPORT: ${{ inputs.keep-report }}
+        # Whether the upload step is on. run.mjs reads it only to say on the summary that code scanning was left
+        # alone; the step itself reads the input and `sarif-upload`.
+        CREDDA_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        # The NAMES of the Linear and Jira inputs that are set, never a value. Their steps run only when every
+        # input is set, so run.mjs names the one that is missing: most often a secret that is misspelt.
+        CREDDA_TRACKER_INPUTS_SET: >-
+          ${{ inputs.linear-api-key != '' && 'linear-api-key' || '' }}
+          ${{ inputs.linear-team-id != '' && 'linear-team-id' || '' }}
+          ${{ inputs.jira-base-url != '' && 'jira-base-url' || '' }}
+          ${{ inputs.jira-email != '' && 'jira-email' || '' }}
+          ${{ inputs.jira-api-token != '' && 'jira-api-token' || '' }}
+          ${{ inputs.jira-project-key != '' && 'jira-project-key' || '' }}
         # Security mode's pr-comment; run.mjs posts or edits the one comment
         # with GH_TOKEN above, on a pull_request event from the same repository.
         CREDDA_PR_COMMENT: ${{ inputs.pr-comment }}
@@ -1007,7 +1022,12 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         ISSUE_NUMBER: ${{ steps.credda.outputs.issue-number }}
         BODY_PATH: ${{ steps.credda.outputs.body-path }}
-      run: gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$BODY_PATH"
+      run: |
+        if ! gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$BODY_PATH"; then
+          echo "::error::The Achilles comment on issue #$ISSUE_NUMBER could not be posted. The reason is in the log above this line. Check that the workflow grants 'issues: write' under 'permissions:'. The full text is on the job summary."
+          printf '### The comment was not posted\n\nThe reason is in the log of the step *Post the comment*. Check that the workflow grants `issues: write` under `permissions:`. The full text is above.\n' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi
 
     # THE LAST STEP OF THE PRODUCT, AND THE ONE THAT IS OFF UNLESS YOU ASK.
     #
@@ -1049,7 +1069,9 @@ runs:
     # available on a private repository) leaves the job green and is named in
     # the step's own log.
     - name: Upload proven findings to code scanning
-      if: inputs.mode == 'security' && inputs.upload-sarif == 'true' && steps.credda.outputs.sarif-path != ''
+      # `sarif-upload` is run.mjs's answer: 'false' when there is no file, and when the run tested nothing,
+      # because GitHub would read that empty file as every earlier alert being fixed.
+      if: inputs.mode == 'security' && inputs.upload-sarif == 'true' && steps.credda.outputs.sarif-upload == 'true'
       continue-on-error: true
       uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:

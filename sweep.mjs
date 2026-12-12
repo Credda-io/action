@@ -46,12 +46,13 @@
 // `::stop-commands::` exactly as `investigate` brackets it, so nothing in a
 // candidate body can forge a workflow command.
 
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 import { deliverPullRequest } from './deliver-core.mjs';
 import { branchNameForFinding, decideDelivery, pullRequestTitleForFinding } from './delivery.mjs';
+import { fitBody, unreadSource } from './findings.mjs';
 
 /** A guard token a candidate body cannot know, to suspend workflow commands. */
 function guardToken() {
@@ -76,6 +77,9 @@ function guardToken() {
  *   output: (name: string, value: string) => void,
  *   writeSummary: (text: string) => void,
  *   runUrl: () => string,
+ *   die: (message: string) => never,
+ *   noExit: (ran: object) => string,
+ *   showStderr: (ran: object) => void,
  * }} ctx
  */
 export async function sweep(ctx) {
@@ -91,10 +95,15 @@ export async function sweep(ctx) {
     output,
     writeSummary,
     runUrl,
+    die,
+    noExit,
+    showStderr,
   } = ctx;
 
   mkdirSync(work, { recursive: true });
   const candidatesDir = join(work, 'candidates');
+  // An earlier step of this job may have left candidates and results. They are not this run's.
+  rmSync(candidatesDir, { recursive: true, force: true });
   mkdirSync(candidatesDir, { recursive: true });
 
   /* ------------------------------- discover ------------------------------- */
@@ -102,20 +111,32 @@ export async function sweep(ctx) {
   // `--out` writes one candidate report per finding into the directory. Reading
   // nothing is executed here, exactly as `discover` mode executes nothing.
   const discovered = credda(
-    ['discover', workspace, '--out', candidatesDir, '--max-files', String(maxFiles)],
+    ['discover', workspace, '--json', '--out', candidatesDir, '--max-files', String(maxFiles)],
     'pipe',
   );
-  if (discovered.error !== undefined || discovered.status === null) {
-    console.error(`Credda discovery could not be started: ${discovered.error?.message ?? 'unknown error'}`);
-    process.exit(1);
-  }
+  if (discovered.error !== undefined || discovered.status === null) die(noExit(discovered));
   if (discovered.status !== 0) {
     // A non-zero discover is Credda failing to read the repository, not a clean
     // repository. Reporting "0 candidates" for it would read exactly like a
     // clean tree, which is the one thing this must not do.
-    console.error(String(discovered.stderr ?? '').slice(0, 4000));
-    console.error('Credda discovery did not finish, so nothing is being reported.');
-    process.exit(1);
+    showStderr(discovered);
+    die(`Achilles discovery did not finish (exit ${discovered.status}), so nothing is reported. This is not a result about your code. The engine's own message is above this line in the log.`);
+  }
+
+  // What the walk read, so a sweep of part of a repository, or of none of it, says so.
+  let finished = null;
+  for (const line of String(discovered.stdout ?? '').split('\n')) {
+    if (!line.startsWith('{')) continue;
+    try {
+      const event = JSON.parse(line);
+      if (event?.type === 'discovery.finished') finished = event;
+    } catch {
+      /* not an event this version writes */
+    }
+  }
+  const unread = unreadSource(finished, readdirSync(workspace));
+  if (unread.nothing) {
+    console.log('::warning::The workspace is empty, so Achilles checked nothing. This job is green, and it is not a pass. Check that actions/checkout ran before this action.');
   }
 
   // Every regular file the discovery wrote is a candidate report. Sorted so the
@@ -151,6 +172,7 @@ export async function sweep(ctx) {
     const provenance = chosen[index];
     const reportPath = join(candidatesDir, provenance);
     const resultFile = join(work, `sweep-result-${String(index)}.json`);
+    rmSync(resultFile, { force: true });
 
     console.log(`Sweep: investigating candidate ${index + 1}/${chosen.length} (${provenance})`);
 
@@ -245,7 +267,7 @@ export async function sweep(ctx) {
     writeFileSync(patchFile, String(patch.stdout), 'utf8');
     writeFileSync(
       bodyFile,
-      `${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`,
+      fitBody(`${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`, runUrl(), false),
       'utf8',
     );
 
@@ -360,6 +382,7 @@ export async function sweep(ctx) {
       openPullRequest,
       delivery,
       runUrl,
+      unread,
     }),
   );
 
@@ -391,29 +414,42 @@ export async function sweep(ctx) {
 }
 
 /** The job summary: what was discovered, what verified, and what was proposed. */
-function sweepSummary({ discoveredCount, chosen, results, openPullRequest, delivery, runUrl }) {
+function sweepSummary({ discoveredCount, chosen, results, openPullRequest, delivery, runUrl, unread }) {
   const lines = ['## Credda sweep', ''];
 
   lines.push(
     `Discovery wrote ${discoveredCount} candidate${discoveredCount === 1 ? '' : 's'}; ` +
-      `${chosen} ${chosen === 1 ? 'was' : 'were'} reproduced (capped by max-candidates). ` +
-      'Discovery executed nothing in this repository; each reproduction ran in a sandbox.',
+      `${chosen} ${chosen === 1 ? 'was' : 'were'} tried (capped by max-candidates). ` +
+      'Discovery executed nothing in this repository; each investigation runs in a sandbox.',
     '',
+    ...unread.lines,
   );
 
   if (discoveredCount === 0) {
-    lines.push(
+    if (!unread.nothing) lines.push(
       'No candidate was written. That is not a statement that this repository has no defects, and ' +
         'it is not an audit -- it says the shapes Credda looks for were not seen in the files it read.',
       '',
-      `[Action run](${runUrl()})`,
-      '',
     );
+    lines.push(`[Action run](${runUrl()})`, '');
     return lines.join('\n');
   }
 
   const verified = results.filter((one) => one.verified);
-  const unverified = results.filter((one) => !one.verified);
+  const broken = results.filter((one) => one.broke);
+  const unverified = results.filter((one) => !one.verified && !one.broke);
+
+  // A candidate Achilles failed on has no result, and it is never counted with the ones that have one.
+  if (broken.length > 0) {
+    lines.push(
+      `### ${broken.length} with no result`,
+      '',
+      `Achilles failed on ${broken.length === 1 ? 'this candidate' : 'these candidates'}, so this run gives no result for ${broken.length === 1 ? 'it' : 'them'}. ` +
+        'That is an Achilles failure, not a result about your code. The log has the engine\'s own message.',
+      '',
+    );
+    for (const one of broken) lines.push(`- \`${one.provenance}\` (${one.outcome}): ${one.reason}`, '');
+  }
 
   if (verified.length > 0) {
     lines.push(`### ${verified.length} verified fix${verified.length === 1 ? '' : 'es'}`, '');
@@ -441,10 +477,10 @@ function sweepSummary({ discoveredCount, chosen, results, openPullRequest, deliv
 
   if (unverified.length > 0) {
     lines.push(
-      `### ${unverified.length} reproduced, none proven`,
+      `### ${unverified.length} investigated, no fix proven`,
       '',
-      'Each was reproduced but did not reach a verified change, so none is proposed. A pull request ' +
-        'is a claim that something was proven, and these did not prove it.',
+      'None reached a verified change, so none is proposed. The outcome in brackets says how far each ' +
+        'one got. Being listed here does not mean the problem was reproduced.',
       '',
       '<details><summary>Show</summary>',
       '',

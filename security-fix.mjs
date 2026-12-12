@@ -25,7 +25,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 
 import { deliverPullRequest } from './deliver-core.mjs';
 import { branchNameForSecurityFix, pullRequestTitleForSecurityFix } from './delivery.mjs';
-import { codeSpan, engineVersionText, plain, pullRequestUrl, securityCounts, siteText } from './findings.mjs';
+import { codeSpan, engineVersionText, fitBody, plain, pullRequestUrl, securityCounts, siteText } from './findings.mjs';
 
 export { plain };
 
@@ -247,10 +247,10 @@ export function deliverSecurityFixes({ result, outDir, patchDir, workspace, repo
     const patchPath = join(patchDir, `${name}.patch`);
     const bodyPath = join(patchDir, `${name}.md`);
     copyFileSync(attempt.patchFile, patchPath);
-    writeFileSync(bodyPath, securityFixBody({
+    writeFileSync(bodyPath, fitBody(securityFixBody({
       attempt, findings, engineVersion: String(result.engineVersion ?? 'unknown'),
       baseBranch: baseBranch || 'the scanned commit', baseSha: baseSha || 'unknown', runUrl,
-    }), 'utf8');
+    }), runUrl(), false), 'utf8');
     return { attempt, patchPath, bodyPath };
   });
 

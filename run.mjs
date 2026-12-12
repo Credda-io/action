@@ -95,13 +95,14 @@
 // written against, and this is the caller refusing to be the hole in it.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { decideDelivery } from './delivery.mjs';
 import { DEFAULT_LABELS, deprecationWarning, matchLabel, parseLabels } from './labels.mjs';
 import {
+  byteSize,
   claimsSection,
   alsoThroughText,
   classToken,
@@ -113,6 +114,8 @@ import {
   fenceFor,
   findingIntro,
   findingPackage,
+  fitBody,
+  fitMarkdown,
   LINE_BREAK,
   missedText,
   nextSteps,
@@ -130,6 +133,8 @@ import {
   siteText,
   summaryLead,
   unprovenSection,
+  unreadSource,
+  updatesCodeScanning,
   workspaceReach,
 } from './findings.mjs';
 import { prCommentPlan, syncSecurityComment } from './pr-comment.mjs';
@@ -148,6 +153,50 @@ function output(name, value) {
   // GITHUB_OUTPUT is the supported channel; values here are ids and paths this
   // script produced itself, never reporter text.
   appendFileSync(env('GITHUB_OUTPUT'), `${name}=${value}\n`, 'utf8');
+}
+
+/** An input as it is named in a warning: one line, quoted, short. */
+const asTyped = (value) => (String(value).trim() === '' ? 'blank' : JSON.stringify(oneLine(String(value).trim()).slice(0, 40)));
+
+/**
+ * An on/off input. Only `true` is on, as it always was: a workflow that says `True` was green with the feature off,
+ * and turning it on now could push a branch it may not push, or call a paid model. Anything else that does not say
+ * off (`True`, `yes`, `1`) stays off and is named, so a feature somebody asked for is never off in silence.
+ */
+function onOff(value, input) {
+  const said = String(value).trim();
+  if (said !== 'true' && !/^(?:false|no|off|0)$/i.test(said)) {
+    console.log(`::warning::The \`${input}\` input is ${asTyped(value)}, so it is off. To turn it on, write 'true' in lower case.`);
+  }
+  return said === 'true';
+}
+
+/**
+ * The `comment` input. Any value but `false` used to post, so `yes`, `on` and `1` still do, with a warning. A value
+ * that says neither posts nothing: a comment nobody wanted cannot be taken back.
+ */
+function commentInput(value) {
+  const said = String(value).trim().toLowerCase();
+  if (said === 'true' || said === 'always' || said === 'false') return said;
+  const yes = said === 'yes' || said === 'on' || said === '1';
+  console.log(`::warning::The \`comment\` input is ${asTyped(value)}, which is not true, always or false, so ${yes ? 'it is read as true' : 'nothing is posted. The job summary has the full text'}.`);
+  return yes ? 'true' : 'false';
+}
+
+/** The inputs each tracker needs. Its step in action.yml runs only when every one is set. */
+const TRACKERS = {
+  Linear: ['linear-api-key', 'linear-team-id'],
+  Jira: ['jira-base-url', 'jira-email', 'jira-api-token', 'jira-project-key'],
+};
+
+/** One line per tracker with some of its inputs set and some empty, which files nothing. `set` is the names that are set. */
+function halfSetTrackers(set) {
+  const names = set.split(/\s+/);
+  return Object.entries(TRACKERS).flatMap(([tracker, needs]) => {
+    const missing = needs.filter((n) => !names.includes(n));
+    if (missing.length === 0 || missing.length === needs.length) return [];
+    return [`Achilles files nothing in ${tracker}: ${missing.map((n) => `\`${n}\``).join(', ')} ${missing.length === 1 ? 'is' : 'are'} empty. If a secret fills it, check the secret's name, and that this job may read it.`];
+  });
 }
 
 const startedAt = Date.now();
@@ -198,7 +247,9 @@ const maxDiscoverFiles = env('CREDDA_MAX_FILES', '4000');
 const maxCandidates = (() => {
   const raw = env('CREDDA_MAX_CANDIDATES', '3');
   const n = /^[0-9]+$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
-  return Number.isInteger(n) && n > 0 ? n : 3;
+  if (Number.isInteger(n) && n > 0) return n;
+  if (mode === 'sweep') console.log(`::warning::The \`max-candidates\` input is ${asTyped(raw)}, which is not a whole number above 0, so 3 is used.`);
+  return 3;
 })();
 
 // The engine. A single prebuilt ESM file with its own createRequire shim, with
@@ -308,6 +359,25 @@ function die(message) {
   process.exit(1);
 }
 
+/** Why the engine left no exit code: it never ran, or something stopped it. */
+function noExit(ran) {
+  if (ran.error === undefined && ran.signal) {
+    return `The Achilles engine was stopped by ${ran.signal} before it finished, so nothing is reported. This is not a result about your code. ` +
+      'A runner does that when it is out of memory or the job is cancelled.';
+  }
+  return `Achilles could not be started: ${ran.error?.message ?? 'unknown error'}`;
+}
+
+/** Prints what the engine wrote to stderr. It can quote the repository, so it cannot issue workflow commands. */
+function showStderr(ran) {
+  const said = String(ran.stderr ?? '').slice(0, 4000).trimEnd();
+  if (said === '') return;
+  const guard = `credda-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  console.log(`::stop-commands::${guard}`);
+  console.log(said);
+  console.log(`::${guard}::`);
+}
+
 /**
  * Ends the job without running anything, and says so where a person will look.
  *
@@ -363,12 +433,19 @@ function runUrl() {
   return `${env('GITHUB_SERVER_URL', 'https://github.com')}/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID', '0')}`;
 }
 
-function writeSummary(text) {
+/** GitHub refuses a step's whole summary when it is over 1 MiB, so the rest is cut here, and the cut is said. */
+const SUMMARY_LIMIT = 1_000_000;
+let summaryUsed = 0;
+
+function writeSummary(whole) {
   // GITHUB_STEP_SUMMARY is optional in the environment only because this script
   // is runnable outside a job for local checks, so a missing one is skipped
   // rather than fatal.
   const summaryFile = process.env['GITHUB_STEP_SUMMARY'];
-  if (summaryFile !== undefined && summaryFile !== '') appendFileSync(summaryFile, text, 'utf8');
+  if (summaryFile === undefined || summaryFile === '' || summaryUsed >= SUMMARY_LIMIT) return;
+  const text = fitMarkdown(whole, SUMMARY_LIMIT - summaryUsed, '**The rest of this summary was cut.** GitHub shows at most 1 MiB for one step.', byteSize);
+  summaryUsed = text === whole ? summaryUsed + byteSize(text) : SUMMARY_LIMIT;
+  appendFileSync(summaryFile, text, 'utf8');
 }
 
 /* --------------------------------- metering -------------------------------- */
@@ -591,6 +668,8 @@ async function investigate() {
 
   const issueFile = writeIssueFile();
   const resultFile = join(work, 'result.json');
+  // An earlier step of this job may have left one. Read after an engine that wrote nothing, it would be posted as this run's.
+  rmSync(resultFile, { force: true });
 
   console.log(`Investigating issue #${issue.number} against ${workspace} (sandbox: ${sandbox})`);
 
@@ -622,11 +701,6 @@ async function investigate() {
 
   console.log(`Investigation ${result.investigationId} reached ${result.outcome}`);
 
-  // On a private repository the engine endpoint already refused to serve the
-  // engine without a licence, so the receipt is reported and the entitlement is
-  // deliberately not consulted here.
-  await meter(result.outcome);
-
   /*
    * Older CLIs did not carry this field. `=== true` rather than a truthiness test
    * so an absent field reads as "did not establish anything" -- the quiet side is
@@ -647,7 +721,7 @@ async function investigate() {
    * step later. Both halves are now one boolean, and the step below reads it
    * rather than re-deciding.
    */
-  const commentMode = env('CREDDA_COMMENT', 'true');
+  const commentMode = commentInput(env('CREDDA_COMMENT', 'true'));
   const willComment = commentMode !== 'false' && (commentMode === 'always' || established);
 
   const report = credda(['report', result.investigationId, '--markdown'], ['ignore', 'pipe', 'inherit']);
@@ -659,8 +733,18 @@ async function investigate() {
     );
   }
 
+  // Only once there is a report: a run that ended in our own failure above is not counted.
+  // On a private repository the engine endpoint already refused to serve the
+  // engine without a licence, so the receipt is reported and the entitlement is
+  // deliberately not consulted here.
+  await meter(result.outcome);
+
   const reportFile = join(work, 'report.md');
-  writeFileSync(reportFile, `${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`, 'utf8');
+  const reportText = `${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`;
+  writeFileSync(reportFile, reportText, 'utf8');
+  // What the comment and the pull request carry. GitHub refuses a longer body outright, and the report would reach nobody.
+  const bodyFile = join(work, 'body.md');
+  writeFileSync(bodyFile, fitBody(reportText, runUrl()), 'utf8');
 
   /*
    * The job summary always gets the report, whatever the outcome.
@@ -670,7 +754,7 @@ async function investigate() {
    * downloading an artifact or re-running anything.
    */
   const verdict = willComment
-    ? 'This report was posted as a comment on the issue.'
+    ? 'The next step posts this report as a comment on the issue. If that fails, the job is red and says so.'
     : established
       ? `Reached ${result.outcome}, but commenting is disabled for this run, so nothing was posted. The report follows in full.`
       : `Reached ${result.outcome}, which established nothing about the repository, so no comment was posted. The report follows in full.`;
@@ -697,7 +781,7 @@ ${readFileSync(reportFile, 'utf8')}
    * `decideDelivery` lives in `delivery.mjs` because it is a pure function of
    * two values and therefore the one part of this that a test can hold.
    */
-  const openPullRequest = env('CREDDA_OPEN_PULL_REQUEST', 'false').trim() === 'true';
+  const openPullRequest = onOff(env('CREDDA_OPEN_PULL_REQUEST', 'false'), 'open-pull-request');
   const decision = decideDelivery({ enabled: openPullRequest, result });
 
   let patchFile = '';
@@ -756,7 +840,7 @@ ${readFileSync(reportFile, 'utf8')}
   // published interface and means the report; `body-path` is what the single
   // posting step reads, and both modes write it, so there is one posting step
   // rather than one per mode with a predicate each.
-  output('body-path', reportFile);
+  output('body-path', bodyFile);
 }
 
 /* ---------------------------------- triage --------------------------------- */
@@ -852,23 +936,24 @@ async function triage() {
    * comment that does not exist, and inventing one would be inventing the
    * generic disclaimer this whole product refuses to post.
    */
-  const commentMode = env('CREDDA_COMMENT', 'true');
+  const commentMode = commentInput(env('CREDDA_COMMENT', 'true'));
   const willComment = commentMode !== 'false' && spoke && entitled;
 
   let commentFile = '';
+  const reply = spoke ? `${comment}\n\n${footer()}\n` : '';
   if (spoke) {
     commentFile = join(work, 'decline-reply.md');
-    writeFileSync(commentFile, `${comment}\n\n${footer()}\n`, 'utf8');
+    writeFileSync(commentFile, fitBody(reply, runUrl()), 'utf8');
   }
 
   const verdict = willComment
-    ? 'This decline reply was posted as a comment on the issue.'
+    ? 'The next step posts this decline reply as a comment on the issue. If that fails, the job is red and says so.'
     : spoke
       ? `A decline reply was produced but not posted (${entitled ? `comment is '${commentMode}'` : 'this private repository has no licence'}). It follows in full.`
       : 'Credda had nothing specific to ask for in this report, so nothing was posted. That is the correct outcome for about half of all issues.';
   writeSummary(`${verdict}
 
-${spoke ? readFileSync(commentFile, 'utf8') : ''}
+${reply}
 `);
 
   output('skipped', 'false');
@@ -948,10 +1033,7 @@ async function discover() {
   // types, and an unknown one must not take the job red.
   const ran = credda(['discover', checkout, '--json', '--max-files', maxDiscoverFiles], 'pipe');
 
-  if (ran.error !== undefined || ran.status === null) {
-    console.error(`Credda could not be started: ${ran.error?.message ?? 'unknown error'}`);
-    process.exit(1);
-  }
+  if (ran.error !== undefined || ran.status === null) die(noExit(ran));
 
   const events = [];
   for (const line of String(ran.stdout ?? '').split('\n')) {
@@ -971,15 +1053,18 @@ async function discover() {
     // No finishing event means the run did not complete, and reporting "0
     // candidates" for a run that never finished is the worst thing this could
     // print: it reads exactly like a clean repository.
-    console.error(String(ran.stderr ?? '').slice(0, 4000));
-    console.error('Credda discovery did not finish, so nothing is being reported.');
-    process.exit(1);
+    showStderr(ran);
+    die(`Achilles discovery did not finish (exit ${ran.status}), so nothing is reported. This is not a result about your code. The engine's own message is above this line in the log.`);
   }
 
   const stated = candidates.filter((one) => one.standing === 'STATED');
   const proposed = candidates.filter((one) => one.standing !== 'STATED');
 
-  writeSummary(discoverSummary(stated, proposed, finished));
+  const unread = unreadSource(finished, readdirSync(checkout));
+  writeSummary(discoverSummary(stated, proposed, finished, unread));
+  if (unread.nothing) {
+    console.log('::warning::The workspace is empty, so Achilles checked nothing. This job is green, and it is not a pass. Check that actions/checkout ran before this action.');
+  }
 
   output('skipped', 'false');
   output('issue-number', '');
@@ -1006,16 +1091,17 @@ async function discover() {
 }
 
 /** The job summary: what is settled, what is not, and what was looked for. */
-function discoverSummary(stated, proposed, finished) {
+function discoverSummary(stated, proposed, finished, unread) {
   const lines = ['## Credda discovery', ''];
 
   lines.push(
-    `Read ${finished.filesRead} file${finished.filesRead === 1 ? '' : 's'}. ` +
+    `Read ${finished.filesRead} JavaScript or TypeScript file${finished.filesRead === 1 ? '' : 's'}. ` +
       'Nothing in this repository was executed.',
     '',
   );
+  lines.push(...unread.lines);
 
-  if (stated.length === 0 && proposed.length === 0) {
+  if (stated.length === 0 && proposed.length === 0 && !unread.nothing) {
     lines.push(
       'No candidate was written. That is not a statement that this repository has no defects, ' +
         'and it is not an audit -- it says the shapes Credda looks for were not seen in the files ' +
@@ -1033,7 +1119,7 @@ function discoverSummary(stated, proposed, finished) {
       '',
     );
     for (const one of stated) {
-      lines.push(`- **${one.class}** — ${one.title}`, `  \`${one.file}${one.line > 0 ? `:${one.line}` : ''}\``, '');
+      lines.push(`- **${one.class}** — ${one.title}`, `  ${codeSpan(`${one.file}${one.line > 0 ? `:${one.line}` : ''}`)}`, '');
     }
   }
 
@@ -1048,7 +1134,7 @@ function discoverSummary(stated, proposed, finished) {
       '',
     );
     for (const one of proposed.slice(0, 50)) {
-      lines.push(`- **${one.class}** — ${one.title}`, `  \`${one.file}${one.line > 0 ? `:${one.line}` : ''}\``, '');
+      lines.push(`- **${one.class}** — ${one.title}`, `  ${codeSpan(`${one.file}${one.line > 0 ? `:${one.line}` : ''}`)}`, '');
     }
     if (proposed.length > 50) lines.push(`_…and ${proposed.length - 50} more._`, '');
     lines.push('</details>', '');
@@ -1094,11 +1180,13 @@ async function security() {
   const extra = parseExtraProbes(env('CREDDA_EXTRA_PROBES', ''));
   if (extra.error !== null) die(extra.error);
   const out = join(work, 'security');
+  // An earlier step of this job may have left a report here, and it must never be read as this run's.
+  rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   // `fix: true` adds --fix: the customer's own model writes a patch per proven
   // class and the check-fix gates judge it. The engine never changes the
   // checkout, and the scan's exit code is the same with or without it.
-  const fix = env('CREDDA_FIX', 'false').trim() === 'true';
+  const fix = onOff(env('CREDDA_FIX', 'false'), 'fix');
   // With --fix the engine prints decline reasons a model wrote, so its output
   // cannot issue workflow commands, exactly as investigate brackets its own.
   const guard = `credda-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
@@ -1111,9 +1199,7 @@ async function security() {
   const ran = credda(['security', workspace, '--out', out, ...(fix ? ['--fix'] : [])], 'inherit', extraProbeEnv(extra.names));
   console.log(`::${guard}::`);
 
-  if (ran.error !== undefined || ran.status === null) {
-    die(`Achilles could not be started: ${ran.error?.message ?? 'unknown error'}`);
-  }
+  if (ran.error !== undefined || ran.status === null) die(noExit(ran));
   const resultPath = join(out, 'security.json');
   if (ran.status !== 0 || !existsSync(resultPath)) {
     die(
@@ -1127,6 +1213,10 @@ async function security() {
     result = JSON.parse(readFileSync(resultPath, 'utf8'));
   } catch (error) {
     die(`Achilles security wrote a result that could not be read: ${error.message}`);
+  }
+  // Without a list of findings there is no count, and "0" here would be a pass nobody measured.
+  if (!Array.isArray(result?.findings)) {
+    die('Achilles security wrote a result with no list of findings, so nothing is reported. This is an Achilles failure, not a result about your code.');
   }
   const { findings, probes, fuzzed } = securityCounts(result);
   const sarif = join(out, 'security.sarif');
@@ -1172,8 +1262,10 @@ async function security() {
       : baseBranch === ''
         ? 'this run did not scan a branch, so there is no branch to propose against.'
         : '';
-    const openPullRequest = env('CREDDA_OPEN_PULL_REQUEST', 'false').trim() === 'true';
+    const openPullRequest = onOff(env('CREDDA_OPEN_PULL_REQUEST', 'false'), 'open-pull-request');
     const patchDir = join(work, 'security-fixes');
+    // The whole directory is the `fix-patches` output, so a patch an earlier step left would be handed over as this run's.
+    rmSync(patchDir, { recursive: true, force: true });
     fixed = deliverSecurityFixes({
       result, outDir: out, patchDir, workspace, repository: env('GITHUB_REPOSITORY'), baseBranch, baseRefusal, openPullRequest, runUrl,
     });
@@ -1187,11 +1279,16 @@ async function security() {
     }
   }
 
+  for (const line of halfSetTrackers(env('CREDDA_TRACKER_INPUTS_SET', ' '))) {
+    console.log(`::warning::${line}`);
+    writeSummary(`**${line}**\n\n`);
+  }
+
   // `pr-comment`: one sticky comment on a pull request, listing only proven
   // findings, or none. Off by default. Never on a fork's pull request, where the
   // token is read-only. A refused post is a warning and never fails the job.
   const plan = prCommentPlan({
-    enabled: env('CREDDA_PR_COMMENT', 'false').trim() === 'true',
+    enabled: onOff(env('CREDDA_PR_COMMENT', 'false'), 'pr-comment'),
     eventName: process.env['GITHUB_EVENT_NAME'] ?? '',
     event,
   });
@@ -1222,6 +1319,15 @@ async function security() {
   // What was claimed and not proven. '' when security.json lists no probes, never a 0 nothing measured.
   output('security-claims', String(securityClaims(result)?.total ?? ''));
   output('sarif-path', existsSync(sarif) ? sarif : '');
+  // Read by the upload step. GitHub marks an alert fixed when the next upload does not list it, so a run that
+  // tested nothing uploads nothing: its empty file would close alerts nobody tested again.
+  const tested = updatesCodeScanning(result);
+  output('sarif-upload', existsSync(sarif) && tested ? 'true' : 'false');
+  // Lower case first: the step's own `== 'true'` ignores case, so `True` has always uploaded.
+  if (onOff((process.env['CREDDA_UPLOAD_SARIF'] ?? 'false').toLowerCase(), 'upload-sarif') && !tested) {
+    writeSummary('**Code scanning was not updated.** This run did not exercise your code, and an empty upload would let GitHub mark earlier alerts as fixed. They stay as they were. ' +
+      'If you removed the code an alert names, dismiss that alert on GitHub: no run can test it again.\n\n');
+  }
   // Counted off the engine's own status; empty when `fix` is off.
   const proven = Array.isArray(result.fixes?.attempts) ? result.fixes.attempts.filter((a) => a?.status === 'FIX_PROVEN').length : 0;
   output('security-fixes', fix ? String(proven) : '');
@@ -1234,8 +1340,9 @@ async function security() {
   // `keep-report`: the engine's own files in a directory of their own, for the
   // caller's actions/upload-artifact step. Nothing is uploaded from here.
   let kept = '';
-  if (env('CREDDA_KEEP_REPORT', 'false').trim() === 'true') {
+  if (onOff(env('CREDDA_KEEP_REPORT', 'false'), 'keep-report')) {
     kept = join(work, 'security-report');
+    rmSync(kept, { recursive: true, force: true });
     mkdirSync(kept, { recursive: true });
     for (const name of ['security.json', 'security.md', 'security.sarif', 'unproven.sarif']) {
       if (existsSync(join(out, name))) copyFileSync(join(out, name), join(kept, name));
@@ -1244,8 +1351,9 @@ async function security() {
   output('security-report-path', kept);
 }
 
-/** The most exploit text the summary embeds; GitHub refuses a step summary over 1 MiB. */
+/** The most the summary gives to exploit programs, and to the words of the findings, in bytes. Together they stay under SUMMARY_LIMIT. */
 const SUMMARY_EXPLOIT_BUDGET = 512 * 1024;
+const SUMMARY_FINDINGS_BUDGET = 320 * 1024;
 
 /** The job summary: each proven finding with the exploit that proved it, then what the run reached. */
 function securitySummary(findings, attempted, fuzzed, result) {
@@ -1278,11 +1386,13 @@ function securitySummary(findings, attempted, fuzzed, result) {
     '',
   );
   let budget = SUMMARY_EXPLOIT_BUDGET;
+  let words = SUMMARY_FINDINGS_BUDGET;
   if (findings.length === 0) {
     lines.push(nothingProvenText(securityClaims(result)?.total), '');
   } else {
     lines.push(`### ${findings.length} proven finding${findings.length === 1 ? '' : 's'}`, '');
     for (const [i, one] of findings.entries()) {
+      const from = lines.length;
       lines.push(...findingIntro(one, i + 1, result));
       // The site's file name and the sentence come from the scanned repository,
       // so neither can form markup here: the path is a code span it cannot
@@ -1296,17 +1406,31 @@ function securitySummary(findings, attempted, fuzzed, result) {
       if (one.sentence) lines.push(`  ${plain(String(one.sentence).replace(/^Error: /, ''), 1200)}`);
       const also = alsoThroughText(one, codeSpan);
       if (also) lines.push(`  ${also}`);
+      words -= byteSize(lines.slice(from).join('\n'));
+      if (words < 0) {
+        // The rest are counted, never dropped in silence. The sections after this one still fit.
+        lines.length = from;
+        const rest = findings.length - i;
+        lines.push(
+          `**${rest} more proven finding${rest === 1 ? ' is' : 's are'} not shown here,** because GitHub limits the size of this page. ` +
+            "`security.json` lists every one: set `keep-report: 'true'` to keep it.",
+          '',
+        );
+        break;
+      }
       const program = one.program ? String(one.program) : '';
-      if (program && program.length <= budget) {
-        budget -= program.length;
-        const fence = fenceFor(program);
+      const fence = fenceFor(program);
+      // Every line ending, so no line of the program escapes the list item's indentation.
+      const shown = program === '' ? [] : program.split(LINE_BREAK).map((line) => `  ${line}`);
+      const size = byteSize(shown.join('\n'));
+      if (program && size <= budget) {
+        budget -= size;
         lines.push(
           '',
           '  <details><summary>The exploit that proved it</summary>',
           '',
           `  ${fence}${exploitLanguage(one)}`,
-          // Every line ending, so no line of the program escapes the list item's indentation.
-          ...program.split(LINE_BREAK).map((line) => `  ${line}`),
+          ...shown,
           `  ${fence}`,
           '',
           '  </details>',
@@ -1348,10 +1472,13 @@ if (mode === 'triage') {
     work,
     maxFiles: maxDiscoverFiles,
     maxCandidates,
-    openPullRequest: env('CREDDA_OPEN_PULL_REQUEST', 'false').trim() === 'true',
+    openPullRequest: onOff(env('CREDDA_OPEN_PULL_REQUEST', 'false'), 'open-pull-request'),
     output,
     writeSummary,
     runUrl,
+    die,
+    noExit,
+    showStderr,
   });
 } else {
   die(`The \`mode\` input is '${oneLine(mode)}'. It must be 'security', 'discover', 'sweep', 'investigate' or 'triage'.`);

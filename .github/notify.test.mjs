@@ -170,3 +170,21 @@ describe('a failed POST', () => {
     assert.match(result.line, /ECONNREFUSED/);
   });
 });
+
+describe('the webhook address is a secret', () => {
+  const url = 'https://hooks.slack.com/services/T000/B000/SECRETPART';
+  const line = async (fetch, at = url) => (await sendNotification({ url: at, facts, fetch })).line;
+  it('no line carries its path: sent, refused, failed, or mistyped', async () => {
+    const lines = [
+      await line(async () => ({ ok: true, status: 200 })),
+      await line(async () => ({ ok: false, status: 404 })),
+      await line(async () => { throw new TypeError(`Failed to fetch ${url}`, { cause: { code: 'ENOTFOUND' } }); }),
+      await line(() => assert.fail('a mistyped address makes no request'), url.replace('https://', '')),
+    ];
+    for (const l of lines) assert.ok(!l.includes('SECRETPART') && !l.includes('T000'), l);
+    assert.equal(lines[0], 'Notification sent to hooks.slack.com as Slack text.');
+    assert.match(lines[1], /hooks\.slack\.com answered 404/);
+    assert.match(lines[2], /ENOTFOUND/);
+    assert.match(lines[3], /notify-url is not a URL/);
+  });
+});

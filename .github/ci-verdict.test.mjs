@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -302,7 +302,7 @@ describe('runCiVerdict', () => {
 });
 
 /** Runs ci-verdict.mjs as the step does, against a local server standing in for GitHub. */
-async function runScript({ on, answer }) {
+async function runScript({ on, answer, linked = false }) {
   const server = createServer((req, res) => {
     res.writeHead(answer.status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(answer.body));
@@ -311,8 +311,9 @@ async function runScript({ on, answer }) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-verdict-'));
   roots.push(dir);
   const summary = join(dir, 'summary.md');
+  if (linked) symlinkSync(ROOT, join(dir, 'action'));
   try {
-    const child = spawn(process.execPath, [join(ROOT, 'ci-verdict.mjs')], {
+    const child = spawn(process.execPath, [join(linked ? join(dir, 'action') : ROOT, 'ci-verdict.mjs')], {
       env: {
         PATH: process.env.PATH,
         CREDDA_CI_VERDICT: on,
@@ -346,6 +347,13 @@ describe('the step', () => {
     assert.equal(r.code, 0);
     assert.ok(r.summary.includes('| unit \\(node 22\\) | **no verdict** | job conclusion: failure; failing step: Run npm test; no rule matched |'));
     assert.ok(r.summary.includes('| unit \\(node 24\\) | **CI, not the code** |'));
+  });
+
+  it('on, in an action directory behind a symlink: the table still reaches the summary', async () => {
+    const r = await runScript({ on: 'true', linked: true, answer: { status: 200, body: { total_count: JOBS.length, jobs: JOBS } } });
+    assert.equal(r.code, 0);
+    assert.match(r.out, /wrote the failure attribution/);
+    assert.match(r.summary, /CI failure attribution/);
   });
 
   it('API error: no verdict on the summary, exit 0, token never printed', async () => {
