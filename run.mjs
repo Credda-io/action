@@ -1112,7 +1112,7 @@ function discoverSummary(stated, proposed, finished) {
       '',
     );
     for (const one of stated) {
-      lines.push(`- **${one.class}** — ${one.title}`, `  \`${one.file}${one.line > 0 ? `:${one.line}` : ''}\``, '');
+      lines.push(`- **${one.class}** — ${one.title}`, `  ${codeSpan(`${one.file}${one.line > 0 ? `:${one.line}` : ''}`)}`, '');
     }
   }
 
@@ -1127,7 +1127,7 @@ function discoverSummary(stated, proposed, finished) {
       '',
     );
     for (const one of proposed.slice(0, 50)) {
-      lines.push(`- **${one.class}** — ${one.title}`, `  \`${one.file}${one.line > 0 ? `:${one.line}` : ''}\``, '');
+      lines.push(`- **${one.class}** — ${one.title}`, `  ${codeSpan(`${one.file}${one.line > 0 ? `:${one.line}` : ''}`)}`, '');
     }
     if (proposed.length > 50) lines.push(`_…and ${proposed.length - 50} more._`, '');
     lines.push('</details>', '');

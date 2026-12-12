@@ -740,3 +740,12 @@ describe('a Linear or Jira destination with only some of its inputs', () => {
     }
   });
 });
+
+describe('discover with an odd file name', () => {
+  it('a backtick or a line break in a path cannot close its code span', () => {
+    const row = (standing) => `console.log(JSON.stringify(${JSON.stringify({ type: 'discovery.candidate', standing, class: 'C', title: 'T', file: 'src/a`<img src=x>\n# h.js', line: 3 })}));`;
+    const r = runMode('discover', `${row('STATED')} ${row('PROPOSED')} ${finishedEvent({})}`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.summary.split('\n').filter((l) => l === '  ``src/a`<img src=x> # h.js:3``').length, 2, r.summary);
+  });
+});
