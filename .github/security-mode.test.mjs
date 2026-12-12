@@ -702,3 +702,14 @@ describe('the step that posts the comment (action.yml)', () => {
     assert.doesNotMatch(runMode('investigate', `${INVESTIGATED} ${REPORTS}`).summary, /was posted/);
   });
 });
+
+describe('a run that gave the customer nothing is not counted', () => {
+  const METER = "export const buildRunReport = async (f) => f; export const reportRun = async (r) => { console.log('RECEIPT ' + r.outcome); return { entitlement: 'ok', recorded: true }; }; export const declineRepliesAllowed = () => true;";
+  const receipts = (rest) => runMode('investigate', `${INVESTIGATED} ${rest}`, { CREDDA_METERING_URL: 'https://meter.test/v1/runs' }, METER);
+  it('investigate: no receipt when the report could not be rendered, one when it was', () => {
+    const failed = receipts('else process.exit(1);');
+    assert.equal(failed.status, 1);
+    assert.doesNotMatch(failed.stdout, /RECEIPT/);
+    assert.equal(receipts(REPORTS).stdout.match(/RECEIPT SOME_OUTCOME/g).length, 1);
+  });
+});

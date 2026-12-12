@@ -679,11 +679,6 @@ async function investigate() {
 
   console.log(`Investigation ${result.investigationId} reached ${result.outcome}`);
 
-  // On a private repository the engine endpoint already refused to serve the
-  // engine without a licence, so the receipt is reported and the entitlement is
-  // deliberately not consulted here.
-  await meter(result.outcome);
-
   /*
    * Older CLIs did not carry this field. `=== true` rather than a truthiness test
    * so an absent field reads as "did not establish anything" -- the quiet side is
@@ -715,6 +710,12 @@ async function investigate() {
         'failure, not a finding about the repository, and nothing will be posted.',
     );
   }
+
+  // Only once there is a report: a run that ended in our own failure above is not counted.
+  // On a private repository the engine endpoint already refused to serve the
+  // engine without a licence, so the receipt is reported and the entitlement is
+  // deliberately not consulted here.
+  await meter(result.outcome);
 
   const reportFile = join(work, 'report.md');
   const reportText = `${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`;
