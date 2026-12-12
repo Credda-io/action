@@ -1876,7 +1876,7 @@ SYNC.md                    why the release procedure lives in the private engine
 LICENSE                    Apache-2.0
 .gitignore                 one line: `node_modules/`, which nothing here creates
 .github/workflows/ci.yml   three jobs on every pull request and push to main: the
-                           two checks below and the node --test suites. What can
+                           three checks below and the node --test suites. What can
                            be proved with no engine, no network and no customer
 .github/workflows/release-canary.yml  runs the pinned engine through this action
                            on one package with a known flaw and on its fixed
@@ -1887,6 +1887,11 @@ LICENSE                    Apache-2.0
 .github/check-shipped.mjs  proves the tree a customer fetches is complete: every
                            module parses, every import and every path action.yml
                            runs is TRACKED, and both files name one version
+.github/check-fixtures.mjs  fails when a fixture names a project that is not ours,
+                           not made up and without a published, fixed flaw. The
+                           rule is in SYNC.md
+.github/check-fixtures.test.mjs  node:test over that check, on good and bad examples.
+                           No network; `node --test` runs it
 .github/check-manifest.rb  proves action.yml is valid YAML and would install, and
                            that every name its expressions, and its steps'
                            scripts, reach for is one that exists
