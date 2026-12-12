@@ -1,53 +1,78 @@
 # Achilles GitHub Action
 
-Code Security and Quality for the Agentic Era. This repository is the GitHub
-Action that runs the Achilles engine in a workflow job, on your own runner.
+Achilles runs exploits against your own package, in a sandbox on your own
+runner. It reports a vulnerability only when an exploit worked and a separate
+witness run confirmed it.
 
-**Status:** Pre-release. Achilles is being built with early teams and is not
-offered to customers yet. The source here is public. Default branch `main`.
+**Pre-release.** A public repository needs no licence and no signup. A private
+one needs a licence: [ask for one](https://achilleshq.ai/contact).
 
-- **Owner:** Engineering: Martin Muskov
-- **Links:** [Confluence home](https://credda.atlassian.net/wiki/spaces/credda/overview), [Jira Engineering board](https://credda.atlassian.net/jira/software/projects/EN/boards)
+## Add it to a repository
 
-## What this repository is
+Save this as `.github/workflows/achilles.yml`:
 
-Achilles is Code Security and Quality for the Agentic Era. It finds security
-risks and bugs in software and proposes the fix as a pull request. A person
-reviews every change: Achilles proposes and never merges.
-
-The engine is private and is not in this repository. This repository is the
-*launcher*: a GitHub Action that mints a GitHub OIDC token, fetches the engine
-from the Achilles service, checks it against the digests committed in
-`engine.lock.json`, and only then runs it. See *How the engine gets here, and
-why you can trust it* below. The [API reference](https://achilleshq.ai/docs)
-for the routes this action calls is on credda.io.
-
-Names from before Achilles keep them for compatibility: the `achilleshq`
-organisation and the `uses: achilleshq/action@v1` reference, the `credda` CLI
-and issue label, the `CREDDA_*` environment variables, the
-`credda/security-fix-<class>` and `credda/fix-issue-<n>` branch names, and the
-`<!-- credda:security -->` comment marker. The action's step names, job
-summaries and messages also still say Credda, and output quoted on this page
-is quoted exactly as it prints.
-
-## Quick start for contributors
-
-There is nothing to install. No package manager runs here, there are no
-dependencies and there is no build step. From a checkout, with Node 24 and
-Ruby, run what `.github/workflows/ci.yml` runs:
-
-```
-node .github/check-shipped.mjs   # the shipped tree is complete and matches the inventory below
-ruby .github/check-manifest.rb   # action.yml is valid YAML and would install
-node --test .github/notify.test.mjs .github/security-fix.test.mjs \
-  .github/security-mode.test.mjs .github/security-reach.test.mjs \
-  test/integrations.test.mjs .github/security-workspace.test.mjs \
-  .github/labels.test.mjs .github/pr-comment.test.mjs .github/ci-verdict.test.mjs
+```yaml
+name: Achilles
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read           # check out the code
+  id-token: write          # tell our service which repository is asking for the engine
+  security-events: write   # list proven findings under the Security tab
+jobs:
+  security:
+    # GitHub gives a pull request from a fork no id-token, so skip those.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest   # Linux with Docker is required
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      # If your package.json points at built files, build them here first.
+      - uses: achilleshq/action@v1
+        with:
+          mode: security   # required: the default mode waits for a labelled issue
+          # license: ${{ secrets.CREDDA_LICENSE }}   # private repositories only
 ```
 
-The OIDC success path runs only in `smoke.yml` on GitHub. The layout of the
-repository, file by file, is in
-[What is in this repository](#what-is-in-this-repository).
+**What it costs.** About two minutes of one Linux runner on a small package. On
+2026-12-12, with engine v0.1.31, the whole job took 1 min 21 s on our TypeScript
+test package when nothing was proven and 1 min 50 s when one finding was. Over
+a minute of each was the fuzzer, which has a 60-second budget for each package.
+In a monorepo up to 10 packages are scanned, each with its own budget, so expect
+far longer. No model is called and no API key is needed.
+
+**What is sent to us.** Not your code. The job sends a token signed by GitHub that
+names the repository, to fetch the engine, and one receipt with hashed names and
+the outcome. A private repository also sends its licence key. See
+[Exactly what is sent](#exactly-what-is-sent).
+
+**What you will see.** The job is green whatever it finds. Open the run and read
+the job summary:
+
+| The summary says | What it means | What to do |
+| --- | --- | --- |
+| *1 proven finding* (or more) | An exploit worked on your code and a separate witness run confirmed it. | Read the finding. The exploit program is under it. |
+| *No exploit succeeded* | Not a full pass. It covers only the classes below and the code the run reached. | Read *What this run reached* on the summary. |
+| *could not exercise this repository's code* | Your code was not tested. | The summary says why. Often the package was not built, or exports no functions. |
+
+A probe that says it succeeded, with nothing to confirm it, is a claim and not a
+finding. Today the summary only counts claims, under *What this run reached*, as
+"with a verdict this action does not know". They are in `security.json`.
+
+**What it can prove.** Four classes, in JavaScript and TypeScript packages:
+prototype pollution, path traversal that writes a file, archive traversal, and
+injection to execution (with `extra-probes: injection`). Everything else it
+checks, and everything in Python, is reported only as a claim. The full table is
+in [Security mode](#security-mode).
+
+**If the job is red,** it could not run. The first line of the error says what to
+change, and [How it fails](#how-it-fails) lists each case.
+
+**To block a merge on a proven finding,** see
+[Failing the job](#failing-the-job-on-a-proven-finding). The other modes start
+from an issue or only read the source: see [Five modes](#five-modes).
 
 ## What it does
 
@@ -59,43 +84,6 @@ failure and diagnoses the cause; a patch proven by a test needs your own model
 key and is not measured yet on real code. See [Five modes](#five-modes).
 Opening a pull request is `open-pull-request` below: opt-in, off by default.
 It proposes. It never merges.
-
-**What this launcher runs today, and the promise this paragraph used to make.**
-It said: "when the fix stage lands the workflow will ask for `contents: write`
-and `pull-requests: write`, and this file will say so before it does." The fix
-stage has landed. ADR 0019 in the engine repository put the fixer and the
-verifier back on the investigation path on 2026-08-27, and on 2026-08-28 the
-engine's forge delivery path was wired to open a pull request for a run that
-reaches `READY_FOR_REVIEW` still carrying a patch, on either of two verdicts: a
-`VERIFIED` one, or -- since 2026-08-28 -- a `PARTIALLY_VERIFIED` one whose
-recorded signals prove the reported failure changed shape rather than survived.
-So, saying it before it does:
-
-**Opening a pull request needs `contents: write` and `pull-requests: write`.**
-Those are the two scopes, they are what the engine's own GitHub App now asks an
-operator for (`docs/setup.md` in the engine repository), and they are the ones
-this file promised to name.
-
-**This Action now opens pull requests, and the default install still asks for
-neither scope.** This paragraph used to say the launcher "pushes no branch and
-opens no pull request", that the proposal came from the engine's GitHub App
-rather than from CI, and that the permission block would gain the two lines on
-the same commit as the code. The code landed on 2026-08-29 -- `deliver-pr.mjs`,
-run from this Action, on your runner, with your own `GITHUB_TOKEN` -- and this
-paragraph was not corrected with it. It is corrected here, which is a day late:
-a README that denies a feature the same file documents two sections down leaves
-a reader to guess which half is current.
-
-What is unchanged, and is the reason the permission block below still grants no
-write scope: `open-pull-request` defaults to `'false'`. A default install pushes
-no branch and opens no proposal, and its token could not if it tried. The two
-scopes are yours to grant, in your own workflow, on the run you decide should
-propose -- see *Opening a pull request* below.
-
-**What the write scopes never buy, here or anywhere.** Achilles does not merge.
-There is no merge call in the engine and no merge method on its forge contract,
-and a test fails if one appears. `pull-requests: write` opens a proposal; a
-human decides.
 
 **What has been proven.** The install path: a public repository outside our
 organisation resolved this action, minted its OIDC token, was served the engine
@@ -151,7 +139,7 @@ jobs:
   discover:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: achilleshq/action@v1
         with:
           mode: discover
@@ -173,11 +161,11 @@ run. The witness does not cover every class yet, so coverage has two parts
 
 **A claim is not a finding.** The probe says it succeeded, and nothing
 independent confirmed it. Claims are not in `security-findings` and not in code
-scanning. The job summary counts them by class, and the `security-claims` output
-holds the total. Where each one is, is in `security.json`, as probes with the
-verdict `CLAIMED`; a fuzz hit is under `dropped` in the fuzz record. Set
-`keep-report: 'true'` to keep that file. `REFUSED` means a witness checked a claim
-and it did not hold. Refused claims are counted apart, never in `security-claims`.
+scanning. They are in `security.json`, as probes with the verdict `CLAIMED`; a
+fuzz hit is under `dropped` in the fuzz record. Set `keep-report: 'true'` to keep
+that file. `REFUSED` means a witness checked a claim and it did not hold. On
+`main`, and on `@v1` from its next move, the job summary also counts claims by
+class and the `security-claims` output holds their number.
 
 The fuzzer calls the package's exported functions for about a minute. The probes
 read JavaScript and TypeScript packages, and Python packages with a manifest at
@@ -189,8 +177,9 @@ install scripts off. pip has no such switch, so a Python package's build code
 runs in the install container. Your checkout is copied first, so nothing is
 written into it.
 
-Each finding on the job summary carries the exploit program that proved it, so
-anyone can run it again. Results that were not proven (clean, no verdict, or a
+Each finding on the job summary carries the exploit program that proved it and
+the command that runs it, so anyone can run it again. It runs without a sandbox
+on your machine, so use a throwaway copy. Results that were not proven (clean, no verdict, or a
 probe of ours that crashed) are never called findings. Their counts are on the
 job summary under *What this run reached*, and the rest stays in
 `security.json` on the runner.
@@ -211,31 +200,33 @@ GitHub Code Security is a paid product on the GitHub Team and Enterprise plans.
 Without it the upload is refused, the job still passes, and the proven findings
 stay on the job summary. Set `upload-sarif: 'false'` to skip the upload.
 
+The workflow is at the [top of this page](#add-it-to-a-repository). To run it on
+a schedule as well, add this under `on:`:
+
 ```yaml
-on:
-  pull_request:          # check every pull request before it merges
-  push:
-    branches: [main]
   schedule:
     - cron: '0 6 * * 1'
-permissions:
-  contents: read
-  id-token: write
-  security-events: write
-jobs:
-  security:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+```
+
+#### Failing the job on a proven finding
+
+Give the step an id and check the count after it:
+
+```yaml
       - uses: achilleshq/action@v1
+        id: achilles
         with:
           mode: security
+      - if: steps.achilles.outputs.security-findings != '0'
+        run: |
+          echo "::error::Achilles proved a finding. See the job summary."
+          exit 1
 ```
 
 The job stays green whatever is found. The `security-findings` output counts
 only proven findings. A count above zero is safe to block a merge on. **A count
 of zero is not a full pass:** it says nothing about the classes in the second
-part of the table above, or about Python. Every job summary says so. The job goes
+part of the table above, or about Python. The job goes
 red only when the probes could not run, because a count of zero from a run that
 never happened would read exactly like a clean repository.
 
@@ -259,6 +250,8 @@ engine wrote nothing for is left out.
   nothing about that class.
 - *Timed out*, *crashed* and *not run* also say nothing about that class. A
   crash is a failure of Achilles.
+- *With a verdict this action does not know* counts claims and refused claims. From
+  the next `@v1` move the summary names them instead:
 - *Claimed* means the probe says it succeeded and nothing independent confirmed
   it. *Refused* means a witness checked the claim and it did not hold. Neither is
   a finding, and neither is clean.
@@ -269,7 +262,7 @@ or later), a checkout with nothing it could scan (`unsupported`), and a scan
 of a workspace root that scanned only the root (engine v0.1.19).
 
 When a run proved nothing and reached too little to mean anything, the summary
-opens with *Credda could not exercise this repository's code*, says why, and
+opens with *Achilles could not exercise this repository's code*, says why, and
 quotes the engine. The Slack message says the same. Reach is limited when no
 finding was proven and any of these holds:
 
@@ -322,7 +315,7 @@ fuzzes at most 10 packages. The rest are over the cap: only their regular
 expressions are read. v0.1.19 scans only the root, and the summary says so.
 
 On a workspace report the job summary opens with how many packages Achilles
-exercised, such as *Credda exercised 3 of 30 packages*, and names the ones it
+exercised, such as *Achilles exercised 3 of 30 packages*, and names the ones it
 did not, each with the engine's reason. It never reads as a clean pass while a
 package was not exercised. *What this run reached* counts the packages found,
 scanned, exercised, not tested and over the cap, then gives one line per
@@ -405,7 +398,7 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: achilleshq/action@v1
         with:
           mode: security
@@ -485,7 +478,7 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: achilleshq/action@v1
         id: credda
         with:
@@ -547,7 +540,7 @@ jobs:
   sweep:
     runs-on: ubuntu-latest    # a Linux runner with Docker; sweep reproduces in a sandbox
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: achilleshq/action@v1
         with:
           mode: sweep
@@ -576,8 +569,8 @@ nothing, and the note it posts says so in its first sentence.
 Achilles is pre-release and is not offered to customers yet. This section
 documents the configuration as it runs with the early teams we work with.
 
-`@v1` is the tag to pin. It moves with each engine release, and today it is
-the same commit as `main`. Every section of this page applies to it. The older
+`@v1` is the tag to pin. It moves with each engine release. `main` can be ahead of
+it: what is not on `@v1` yet is under *Unreleased* in `CHANGELOG.md`. The older
 `v1.0.0` release pins an earlier engine, so do not pin that one.
 
 ```yaml
@@ -611,7 +604,7 @@ jobs:
       group: credda-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: achilleshq/action@v1
         with:
           # Named explicitly. It is also the default, and the action re-checks
@@ -739,10 +732,10 @@ Achilles operated could stop your build. Now our service is in front of every
 run.
 
 When it happens the failure names itself. The step is called *Fetch and verify
-the Credda engine* and the message says whose problem it is:
+the Achilles engine* and the message says whose problem it is:
 
 ```
-Credda could not reach its engine service at https://backend.credda.io/v1/engine
+Achilles could not reach its engine service at https://backend.credda.io/v1/engine
 (<the network error>). This is an outage on our side or a network problem on the
 runner, not a problem with your repository.
 ```
@@ -830,7 +823,7 @@ jobs:
     steps:
       # Optional. Without it triage still runs; with it, a refusal can say
       # "this repository holds no `repro.js`" instead of staying quiet.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: achilleshq/action@v1
         with:
           mode: triage
@@ -893,7 +886,8 @@ trigger.
 | `engine-archive` | `''` | Path on the runner to a mirrored copy of the engine archive. When set, **no request is made to Achilles and no OIDC token is minted**; the copy goes through the identical digest check. |
 
 Every input has a default and none is required on a public repository, so
-`uses:` with no `with:` block at all is a working configuration.
+`uses:` with no `with:` block at all is a working configuration, for the default
+`investigate` mode on a labelled issue. On a push it skips and tests nothing.
 
 ### The defaults point at `backend.credda.io`
 
@@ -928,7 +922,7 @@ If you have pinned either input explicitly, nothing here affects you.
 | Output | Mode | Value |
 | --- | --- | --- |
 | `security-findings` | security | How many findings were proven. Claims are not counted, so `0` says nothing about the classes that can only be reported as claims. See *Security mode*. |
-| `security-claims` | security | How many probe successes and fuzzer hits nothing independent confirmed. Not findings, and many are wrong: 12 of 29 fired on already fixed versions on our npm scorecard. See *Security mode* before you gate on it. Empty when the engine listed no probes. |
+| `security-claims` | security | **Not on `@v1` yet.** How many probe successes and fuzzer hits nothing independent confirmed. Not findings, and many are wrong: 12 of 29 fired on already fixed versions on our npm scorecard. See *Security mode* before you gate on it. Empty when the engine listed no probes. |
 | `sarif-path` | security | Absolute path of the SARIF file on the runner. |
 | `security-fixes` | security | With `fix` on, how many fixes the check-fix gates proved (`FIX_PROVEN`). Empty when `fix` is off. |
 | `fix-patches` | security | With `fix` on, a directory on the runner holding each proven patch and its pull request body, for `actions/upload-artifact`. Empty when no fix was proven. |
@@ -1105,6 +1099,45 @@ real repository from this checkout. The gate, the branch naming and the refusal
 messages are covered by tests; the push, the `gh pr create` call and the
 permission errors they produce are not, and cannot be from here.
 
+#### How this feature arrived
+
+**What this launcher runs today, and the promise this paragraph used to make.**
+It said: "when the fix stage lands the workflow will ask for `contents: write`
+and `pull-requests: write`, and this file will say so before it does." The fix
+stage has landed. ADR 0019 in the engine repository put the fixer and the
+verifier back on the investigation path on 2026-08-27, and on 2026-08-28 the
+engine's forge delivery path was wired to open a pull request for a run that
+reaches `READY_FOR_REVIEW` still carrying a patch, on either of two verdicts: a
+`VERIFIED` one, or -- since 2026-08-28 -- a `PARTIALLY_VERIFIED` one whose
+recorded signals prove the reported failure changed shape rather than survived.
+So, saying it before it does:
+
+**Opening a pull request needs `contents: write` and `pull-requests: write`.**
+Those are the two scopes, they are what the engine's own GitHub App now asks an
+operator for (`docs/setup.md` in the engine repository), and they are the ones
+this file promised to name.
+
+**This Action now opens pull requests, and the default install still asks for
+neither scope.** This paragraph used to say the launcher "pushes no branch and
+opens no pull request", that the proposal came from the engine's GitHub App
+rather than from CI, and that the permission block would gain the two lines on
+the same commit as the code. The code landed on 2026-08-29 -- `deliver-pr.mjs`,
+run from this Action, on your runner, with your own `GITHUB_TOKEN` -- and this
+paragraph was not corrected with it. It is corrected here, which is a day late:
+a README that denies a feature the same file documents two sections down leaves
+a reader to guess which half is current.
+
+What is unchanged, and is the reason the permission block below still grants no
+write scope: `open-pull-request` defaults to `'false'`. A default install pushes
+no branch and opens no proposal, and its token could not if it tried. The two
+scopes are yours to grant, in your own workflow, on the run you decide should
+propose -- see *Opening a pull request* above.
+
+**What the write scopes never buy, here or anywhere.** Achilles does not merge.
+There is no merge call in the engine and no merge method on its forge contract,
+and a test fails if one appears. `pull-requests: write` opens a proposal; a
+human decides.
+
 ### Slack, Linear and Jira
 
 **All three are off by default, and each is opt-in on its own.** A step runs
@@ -1139,7 +1172,7 @@ jobs:
   credda:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: achilleshq/action@v1
         with:
           mode: security
@@ -1310,11 +1343,16 @@ because that list is what somebody reads before they open the log.
 
 | What went wrong | Step that goes red | What you do |
 | --- | --- | --- |
-| The job has no `id-token: write` | *Fetch and verify the Credda engine* | Add the line. The message prints the whole `permissions:` block. |
-| Private repository, no licence | *Fetch and verify the Credda engine* | `402`, with the sentence the service wrote and a link to the plans. Public repositories never see this. |
+| The job has no `id-token: write` | *Fetch and verify the Credda engine* | Add the line. The message prints the line to add. |
+| Private repository, no licence | *Fetch and verify the Credda engine* | `402`, with the sentence the service wrote and a link to ask for a licence. Pass it as `license: ${{ secrets.CREDDA_LICENSE }}`. Public repositories never see this. |
+| A pull request from a fork | *Fetch and verify the Credda engine* | Skip the job on forks, with the `if:` line in [the workflow](#add-it-to-a-repository). GitHub gives those jobs no id-token, so adding the permission does not help. |
+| `mode: security` on a runner that is not Linux | *Refuse a runner that cannot run the exploit probes* | Set `runs-on: ubuntu-latest`. |
+| `mode: security`, and the engine stopped before it wrote a result | *Run Credda* | Read the engine's message just above the error. On a self-hosted runner, check that Docker is running. |
+| Your package did not load, or exports nothing | none | The job is green, and the summary says your code was not tested and what to check. See *What this run reached*. |
 | Our service or bucket is down | *Fetch and verify the Credda engine* | Nothing on your side. Three attempts, then the job fails saying it is our outage. Mirror the archive if you cannot tolerate it. |
 | The downloaded bytes do not match `engine.lock.json` | *Fetch and verify the Credda engine* | The job fails printing both digests and `NOTHING WAS EXECUTED`. Nothing was written to disk. |
 | `sandbox: docker` on a non-Linux runner | *Refuse a plane the runner cannot isolate* | Use `ubuntu-latest`. The action refuses rather than falling back to running your code on the host. |
+| No `mode` on a push workflow | none | The job is green and tested nothing, because the default mode waits for a labelled issue. Set `mode: security`. |
 | The event is not the label this action runs on | *Run Credda* | Nothing. The step logs `Skipping:` and exits 0 -- a green job, not a red one. |
 | The metering receipt fails | none | Nothing. It cannot redden a build, in any direction. See *It cannot break your job*. |
 | `open-pull-request: 'true'`, and the org forbids Actions opening pull requests | *Open a pull request with the verified fix* | An admin turns on *Allow GitHub Actions to create and approve pull requests* under Settings -> Actions -> General. The branch was pushed; anyone can open the proposal by hand meanwhile. |
@@ -1453,7 +1491,16 @@ about 2.9 MB at v0.1.30, hashed in memory. On a hosted runner that is seconds, a
 every job -- the runner is fresh each time, so nothing about it is cached
 between runs.
 
-`investigate` then builds the sandbox image (minutes of `apt` on top of
+`security` on our small TypeScript test package, engine v0.1.31, 2026-12-12:
+
+| Stage | Nothing proven | One finding |
+| --- | --- | --- |
+| Fetch and verify the engine | 0.6 s | 1.3 s |
+| Exploit probes and the witness | 9.7 s | 34.1 s |
+| Fuzzer, 60-second budget | 65.5 s | 68.5 s |
+| Whole job | 81 s | 110 s |
+
+`investigate`, after the fetch, builds the sandbox image (minutes of `apt` on top of
 `node:24-bookworm-slim`). Within one job, a rebuild is triggered only by a
 change to the engine's `Dockerfile`, since the image tag is derived from that
 file's bytes; across jobs on hosted runners, expect to pay for it again. Budget
@@ -1463,6 +1510,34 @@ file's bytes; across jobs on hosted runners, expect to pay for it again. Budget
 about a tenth of a second and the triage decision itself is well under a second
 on a real report, so after the fetch a triage job is a checkout, a Node setup
 and a second or so of work.
+
+## What this repository is
+
+**Status:** Pre-release. Achilles is being built with early teams and is not
+offered to customers yet. The source here is public. Default branch `main`.
+
+- **Owner:** Engineering: Martin Muskov
+- **Links:** [Confluence home](https://credda.atlassian.net/wiki/spaces/credda/overview), [Jira Engineering board](https://credda.atlassian.net/jira/software/projects/EN/boards)
+
+Achilles is Code Security and Quality for the Agentic Era. It finds security
+risks and bugs in software and proposes the fix as a pull request. A person
+reviews every change: Achilles proposes and never merges.
+
+The engine is private and is not in this repository. This repository is the
+*launcher*: a GitHub Action that mints a GitHub OIDC token, fetches the engine
+from the Achilles service, checks it against the digests committed in
+`engine.lock.json`, and only then runs it. See *How the engine gets here, and
+why you can trust it* above. The [docs page](https://achilleshq.ai/docs)
+has the concepts. The reference for the routes this action calls opens there to
+teams on the waitlist.
+
+Some things keep the name from before Achilles for compatibility: the `credda` CLI
+and issue label, the `CREDDA_*` environment variables, the
+`credda/security-fix-<class>` and `credda/fix-issue-<n>` branch names, and the
+`<!-- credda:security -->` comment marker. Security mode, the step names and the
+start-up messages say Achilles. The other modes' summaries, the pull request and
+tracker titles, the engine's own log lines and the sentences our service sends
+still say Credda. Output quoted on this page is quoted exactly as it prints.
 
 ## What is in this repository
 
@@ -1624,6 +1699,25 @@ Minifying does not help: a string literal survives it.
 
 The engine source lives in a separate, private repository. The artifact and its
 lockfile are regenerated there; `SYNC.md` says why.
+
+## Quick start for contributors
+
+There is nothing to install. No package manager runs here, there are no
+dependencies and there is no build step. From a checkout, with Node 24 and
+Ruby, run what `.github/workflows/ci.yml` runs:
+
+```
+node .github/check-shipped.mjs   # the shipped tree is complete and matches the inventory below
+ruby .github/check-manifest.rb   # action.yml is valid YAML and would install
+node --test .github/notify.test.mjs .github/security-fix.test.mjs \
+  .github/security-mode.test.mjs .github/security-reach.test.mjs \
+  test/integrations.test.mjs .github/security-workspace.test.mjs \
+  .github/labels.test.mjs .github/pr-comment.test.mjs .github/ci-verdict.test.mjs
+```
+
+The OIDC success path runs only in `smoke.yml` on GitHub. The layout of the
+repository, file by file, is in
+[What is in this repository](#what-is-in-this-repository).
 
 ## Contributing
 
