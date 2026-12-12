@@ -1081,6 +1081,18 @@ describe('compare-with-base: off, or on any other event, the run is what it was'
     assert.deepEqual(r.base, [null]);
     assert.match(r.annotations.join('\n'), /^::warning::compare-with-base is on, but this run's event is 'pull_request_target', not 'pull_request', so nothing is compared\./);
   });
+  it('a merge queue is not compared, and says so: it is the last run before the merge', () => {
+    const event = join(history().root, 'queue.json');
+    writeFileSync(event, JSON.stringify({ action: 'checks_requested', merge_group: { base_sha: history().opened, head_sha: history().head } }));
+    const r = onPull(unlabelled(MIXED), { event, env: { GITHUB_EVENT_NAME: 'merge_group' } });
+    assert.deepEqual([r.base, r.count], [[null], '3']);
+    assert.match(r.annotations.join('\n'), /^::warning::compare-with-base is on, but this run's event is 'merge_group', not 'pull_request', so nothing is compared\./);
+  });
+  it('a value that is not true or false is off, says so, and counts every proven finding', () => {
+    const r = onPull(unlabelled([MIXED[0]]), { env: { CREDDA_COMPARE_WITH_BASE: 'yes' } });
+    assert.deepEqual([r.base, r.count], [[null], '1']);
+    assert.match(r.annotations.join('\n'), /^::warning::The `compare-with-base` input is .*, which is neither true nor false, so it is off\./);
+  });
   it('nothing was compared, so the output counts every proven finding', () => {
     assert.equal(onPull(unlabelled(MIXED), { env: { CREDDA_COMPARE_WITH_BASE: 'false' } }).count, '3');
   });

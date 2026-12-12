@@ -1184,8 +1184,8 @@ function compareBase() {
   if (!onOff(env('CREDDA_COMPARE_WITH_BASE', 'false'), 'compare-with-base')) return null;
   const eventName = process.env['GITHUB_EVENT_NAME'] ?? '';
   if (eventName !== 'pull_request') {
-    // An event that carries a pull request and is not this one is a surprise. A push or a schedule is not.
-    console.log(`${event.pull_request ? '::warning::' : ''}compare-with-base is on, but this run's event is ${eventName ? `'${oneLine(eventName).slice(0, 40)}'` : 'not named'}, not 'pull_request', so nothing is compared.`);
+    // An event that carries a pull request, or the merge queue's, is a surprise. A push or a schedule is not.
+    console.log(`${event.pull_request || event.merge_group ? '::warning::' : ''}compare-with-base is on, but this run's event is ${eventName ? `'${oneLine(eventName).slice(0, 40)}'` : 'not named'}, not 'pull_request', so nothing is compared.`);
     return null;
   }
   const none = (why) => ({ base: null, why });
