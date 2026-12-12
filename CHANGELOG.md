@@ -57,24 +57,26 @@ Not on `@v1` yet.
 ### Changed: a run says when it did not check something
 
 - **Before:** some runs read better than they were. `discover` and `sweep` did not
-  say when a large repository was read only in part, or when no file was read.
+  say when a large repository was read only in part, or when there was no checkout.
   `sweep` called a candidate "reproduced" when the engine had failed on it. A
-  security run that could not exercise the code still uploaded an empty file, and
-  GitHub marks an alert as fixed when the next upload does not list it. A second
-  use of this action in one job could post the report of the first.
-- **Now:** each of these is said on the job summary. A run that could not exercise
-  the code leaves code scanning as it was. A result with no list of findings fails
-  the job. An engine the runner stopped is named as that, and a failed `discover`
-  or `sweep` has an annotation and a job summary.
-- **Inputs:** a value this action cannot read is a warning. `comment: no`, or any
-  value that is not `true`, `always` or `false`, now posts nothing; it used to post.
-  `True` is read as `true`. A Linear or Jira destination with an input missing is
-  named. The log names the host of `notify-url` and never the whole address.
-- **Limits:** a job summary over 1 MiB, or a comment or pull request body over
-  65,536 characters, is cut with a note. GitHub used to refuse it whole.
-- **Network:** an engine download that stops part way, and the request for the
-  GitHub token, are tried three times.
-- **What to do:** check that `comment` is `true`, `always` or `false` if you set it.
+  security run that tested nothing still uploaded an empty file, and GitHub could
+  then close earlier alerts as fixed. A second use of this action in one job could
+  post the report of the first.
+- **Now:** the job summary says each of these. A run that tested nothing leaves code
+  scanning as it was. A result with no list of findings fails the job. An engine the
+  runner stopped is named as that, and a failed `discover` or `sweep` has an
+  annotation and a job summary.
+- **Inputs:** a value this action cannot read is a warning. `comment: no`, `off` or an
+  unknown word now posts nothing; it used to post. `yes`, `on` and `1` still post.
+  The other on/off inputs do what they did: only `true` turns one on. A Linear or Jira
+  destination with an input missing is named. The log names the host of `notify-url`
+  and never the whole address.
+- **Limits:** a job summary over 1 MiB, or a comment or pull request body over 65,536
+  characters, is cut with a note. GitHub used to refuse it whole.
+- **Network:** an engine download that stops part way, and the request for the GitHub
+  token, are tried three times.
+- **What to do:** check that `comment` is `true`, `always` or `false` if you set it. If
+  you removed code that an open alert names, dismiss that alert on GitHub.
 
 ## 2026-12-12: engine v0.1.31
 
