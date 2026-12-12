@@ -1,15 +1,15 @@
 {
   "_": "Written by core/scripts/pack-engine.mjs. Do not edit by hand: the digests below are what every customer runner checks downloaded code against, and a hand-edited value is either an outage or a hole. Re-pack instead.",
-  "version": "v0.1.30",
+  "version": "v0.1.31",
   "entry": "reef.mjs",
   "archive": {
-    "bytes": 2856922,
-    "sha256": "7b4612437ac92b8e06837922a641bd76af995ba278544b3fde27133fd9798f39"
+    "bytes": 2896575,
+    "sha256": "b1c00b0f6ac414a13a72c04c9c94e2201d1f0de6fd972c0aa9eba26d8949b231"
   },
   "files": {
-    "reef.mjs": "895f93be8e0078de86a57ae0c27858589efeec298456e07d98148c0929de2d47",
+    "reef.mjs": "abe5b78e11ac4606b83c48bfab7c573b4ea0303e0e36311d956cab0f4d40731b",
     "Dockerfile": "de1176b5360e4a93b8ce9cbfde091d0efe3537191d30ced3c6bbdd767c511880",
-    "metering.mjs": "fe360ec850e7900376f9d97ae8468d9a3aef0fbfa57261c45cb394ad83304484",
+    "metering.mjs": "039e1e32d300f96140335c96ba41eff77c704096fe38c0dd650a8c0f4d3e1949",
     "sql/002_jobs.sql": "1cefe923d708dbe59ccdc64a0c84b691212eaa4db6907dc8f1f7fef8de63a6ce",
     "sql/003_memory.sql": "b42e60ceba767fa0d911a4a0660b89b0900216e9556ec98688787d92f031dced",
     "sql/004_change_contracts.sql": "80b88d89108a575a64f13e8de53d31e3c0781c397df35f378d81424cd7fc40ab",
