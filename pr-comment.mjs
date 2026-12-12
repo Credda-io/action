@@ -52,6 +52,10 @@ export const MAX_LISTED = 20;
 const MAX_REMEMBERED = 50;
 /** How many findings that share one fingerprint are placed one by one. The rest are counted. */
 const MAX_HERE = 10;
+/** GitHub refuses a comment over 65,536 characters, and then nobody gets it. */
+const MAX_BODY = 65_000;
+/** How many entries are listed, and how many fingerprints each job keeps, from the first of these that fits. */
+const SIZES = [[MAX_LISTED, MAX_REMEMBERED], [10, MAX_REMEMBERED], [4, MAX_REMEMBERED], [0, MAX_REMEMBERED], [0, 10]];
 
 /**
  * Whether to act on this event, before any request is made.
@@ -173,6 +177,9 @@ export function jobFrom(env) {
   };
 }
 
+/** How many findings a job's record names one by one. Fewer than its `total` when they did not all fit. */
+const countOf = (j) => [...j.proven.values()].reduce((n, c) => n + c, 0);
+
 /** The key of what a comment holds that names no job: one written before this file kept them. */
 const UNNAMED = '';
 
@@ -208,7 +215,7 @@ export function readJobs(body) {
       name: oneLine(j.name).slice(0, 100),
       run: String(j.run ?? ''),
       sha: commit(j.sha),
-      total: count(j.total),
+      total: Number.isInteger(j.total) && j.total > 0 ? j.total : 0,
       shared: j.shared === true,
       proven: new Map(fps(j.proven).map(([fp, n]) => [fp, count(n)])),
       gone: new Map(fps(j.gone).map(([fp, g]) => [fp, { clean: g?.clean === true, sure: g?.sure === true, sha: commit(g?.sha), engine: engineVersionText(g?.engine) }])),
@@ -218,8 +225,8 @@ export function readJobs(body) {
 }
 
 /** The hidden line readJobs reads. `-`, `<` and `>` are written as escapes, so no job name can end the HTML comment. */
-function jobsLine(jobs) {
-  const some = (map) => Object.fromEntries([...map].slice(0, MAX_REMEMBERED));
+function jobsLine(jobs, max) {
+  const some = (map) => Object.fromEntries([...map].slice(0, max));
   const all = Object.fromEntries([...jobs].map(([key, j]) => [key, { ...j, proven: some(j.proven), gone: some(j.gone) }]));
   return `<!-- credda:jobs ${JSON.stringify(all).replace(/[-<>]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`)} -->`;
 }
@@ -252,7 +259,7 @@ function goneLine(fp, was, g) {
   return g.sure ? ran : `${ran} If another job proved it, it may not be fixed.`;
 }
 
-const hiddenLine = (name, fps) => `<!-- credda:${name}${fps.slice(0, MAX_REMEMBERED).map((f) => ` ${f}`).join('')} -->`;
+const hiddenLine = (name, fps, max) => `<!-- credda:${name}${fps.slice(0, max).map((f) => ` ${f}`).join('')} -->`;
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** Where a finding is, in code spans: its site and the function a fuzz proof called. */
@@ -321,6 +328,8 @@ export function commentBody({ result, earlier, runUrl, headSha = '', repository 
   }
 
   const record = { name: job.name, run, sha: headSha, total: entries.reduce((n, e) => n + e.findings.length, 0), shared: own?.shared ?? false, proven: now, gone: new Map() };
+  // What this job proved before and the comment could not name one by one.
+  let unnamed = 0;
   const missed = (fp, sure) => {
     if (!now.has(fp) && !renamed.has(fp)) record.gone.set(fp, { clean: ranClean(result, was.get(fp)?.check), sure, sha: headSha, engine });
   };
@@ -333,6 +342,7 @@ export function commentBody({ result, earlier, runUrl, headSha = '', repository 
   } else if (own !== undefined) {
     for (const fp of own.proven.keys()) missed(fp, job.alone && !own.shared);
     for (const [fp, g] of own.gone) missed(fp, g.sure);
+    if (now.size === 0) unnamed = Math.max(0, own.total - countOf(own));
   }
   jobs.delete(UNNAMED);
   jobs.delete(job.base);
@@ -359,56 +369,66 @@ export function commentBody({ result, earlier, runUrl, headSha = '', repository 
   const where = jobs.size > 1
     ? `Each job's full report is on its own job summary. The last one to write here was in [this run](${runUrl}).`
     : `The full report is on the job summary of [this run](${runUrl}).`;
-  const remembered = [...proven.keys(), ...gone.keys()].slice(0, MAX_REMEMBERED).flatMap((fp) => {
-    const w = was.get(fp);
-    return w && /^[A-Z][A-Z0-9_]{0,63}$/.test(w.cls) ? [`<!-- credda:was ${fp} ${[w.cls, w.sha, w.check, w.engine && `v${w.engine}`].filter((v) => v).join(' ')} -->`] : [];
-  });
-  const goneLines = [...gone].slice(0, MAX_LISTED).map(([fp, g]) => goneLine(fp, was.get(fp), g));
-  if (gone.size > MAX_LISTED) goneLines.push(`- and ${gone.size - MAX_LISTED} more.`);
-  const lines = [MARKER, hiddenLine('proven', [...proven.keys()]), hiddenLine('gone', [...gone.keys()]), ...remembered, jobsLine(jobs), ''];
-  if (proven.size > 0) {
-    const counted = [...proven.values()].reduce((n, p) => n + p.count, 0);
-    // A job remembers a limited number of fingerprints, and its own total is never cut.
-    const n = Math.max(counted, ...[...jobs.values()].filter((j) => j.proven.size > 0).map((j) => j.total));
-    lines.push(`### Achilles security: ${plural(n, 'proven finding')}`, '');
-    lines.push('Each finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.', '');
-    let listed = 0;
-    for (const [fp, p] of [...proven].slice(0, MAX_LISTED)) {
-      const entry = entries.find((e) => e.fingerprint === fp);
-      const text = entry === undefined ? writtenEntry(earlier, fp) : entryLines(entry, result);
-      if (text === null) continue;
-      if (jobs.size > 1 || entry === undefined) {
-        const old = headSha !== '' && p.by.every((j) => j.sha !== headSha && !later(j.run, run));
-        text.splice(2, 0, `${BY}${byJobs(p.by)}.${old ? ` No job has proven it again on commit \`${headSha.slice(0, 7)}\` yet. If that job no longer runs, delete this comment and run Achilles again.` : ''}`);
+  const write = (maxListed, maxRemembered) => {
+    const remembered = [...proven.keys(), ...gone.keys()].slice(0, maxRemembered).flatMap((fp) => {
+      const w = was.get(fp);
+      return w && /^[A-Z][A-Z0-9_]{0,63}$/.test(w.cls) ? [`<!-- credda:was ${fp} ${[w.cls, w.sha, w.check, w.engine && `v${w.engine}`].filter((v) => v).join(' ')} -->`] : [];
+    });
+    const goneLines = [...gone].slice(0, MAX_LISTED).map(([fp, g]) => goneLine(fp, was.get(fp), g));
+    const goneLeft = Math.max(0, gone.size - MAX_LISTED) + unnamed;
+    if (goneLeft > 0) goneLines.push(`- and ${goneLeft} more.`);
+    const lines = [MARKER, hiddenLine('proven', [...proven.keys()], maxRemembered), hiddenLine('gone', [...gone.keys()], maxRemembered), ...remembered, jobsLine(jobs, maxRemembered), ''];
+    if (proven.size > 0) {
+      const counted = [...proven.values()].reduce((n, p) => n + p.count, 0);
+      // A job remembers a limited number of fingerprints, and its own total is never cut.
+      const n = Math.max(counted, ...[...jobs.values()].filter((j) => j.proven.size > 0).map((j) => j.total));
+      lines.push(`### Achilles security: ${plural(n, 'proven finding')}`, '');
+      lines.push('Each finding below was proven by running an exploit in a container with no network. Patterns no exploit proved are not listed.', '');
+      let listed = 0;
+      for (const [fp, p] of [...proven].slice(0, maxListed)) {
+        const entry = entries.find((e) => e.fingerprint === fp);
+        const text = entry === undefined ? writtenEntry(earlier, fp) : entryLines(entry, result);
+        if (text === null) continue;
+        if (jobs.size > 1 || entry === undefined) {
+          const old = headSha !== '' && p.by.every((j) => j.sha !== headSha && !later(j.run, run));
+          text.splice(2, 0, `${BY}${byJobs(p.by)}.${old ? ` No job has proven it again on commit \`${headSha.slice(0, 7)}\` yet. If that job no longer runs, delete this comment and run Achilles again.` : ''}`);
+        }
+        lines.push(...text, '');
+        listed += p.count;
       }
-      lines.push(...text, '');
-      listed += p.count;
+      if (n > listed) {
+        // The job summary lists findings, not these fingerprints, so the rest are counted as findings.
+        lines.push(`${plural(n - listed, 'more proven finding')} ${n - listed === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
+      }
+      if (goneLines.length > 0) {
+        lines.push('No longer proven on this run:', '', ...goneLines, '');
+        // A finding in code this run did not exercise was not tested, so its absence is not a fix.
+        if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run,** so a finding no longer proven may not have been tested. The job summary says what was not exercised.', '');
+      }
+    } else {
+      const all = [...gone];
+      const retested = all.length > 0 && unnamed === 0 && all.every(([fp, g]) => testedAgain(was.get(fp), g));
+      const heading = !retested
+        ? 'nothing proven on this run, and the earlier findings were not all tested again'
+        : all.every(([fp, g]) => g.sure && !otherEngine(was.get(fp), g))
+          ? 'the earlier findings no longer prove'
+          : 'nothing proven on this run';
+      lines.push(`### Achilles security: ${heading}`, '', ...goneLines, '');
+      const warning = reachWarning(result);
+      if (warning !== null) lines.push(`**${warning.lead}** ${warning.why}`, '');
+      else if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run.** The job summary says what.', '');
+      lines.push(nothingProvenText(securityClaims(result)?.total), '');
     }
-    if (n > listed) {
-      // The job summary lists findings, not these fingerprints, so the rest are counted as findings.
-      lines.push(`${plural(n - listed, 'more proven finding')} ${n - listed === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
-    }
-    if (gone.size > 0) {
-      lines.push('No longer proven on this run:', '', ...goneLines, '');
-      // A finding in code this run did not exercise was not tested, so its absence is not a fix.
-      if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run,** so a finding no longer proven may not have been tested. The job summary says what was not exercised.', '');
-    }
-  } else {
-    const all = [...gone];
-    const retested = all.length > 0 && all.every(([fp, g]) => testedAgain(was.get(fp), g));
-    const heading = !retested
-      ? 'nothing proven on this run, and the earlier findings were not all tested again'
-      : all.every(([fp, g]) => g.sure && !otherEngine(was.get(fp), g))
-        ? 'the earlier findings no longer prove'
-        : 'nothing proven on this run';
-    lines.push(`### Achilles security: ${heading}`, '', ...goneLines, '');
-    const warning = reachWarning(result);
-    if (warning !== null) lines.push(`**${warning.lead}** ${warning.why}`, '');
-    else if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run.** The job summary says what.', '');
-    lines.push(nothingProvenText(securityClaims(result)?.total), '');
+    lines.push(`${where}${commit} Achilles edits this comment in place on each run.`, '');
+    return lines.join('\n');
+  };
+  // Words are left out before a fingerprint is, and the count is never cut.
+  let body = '';
+  for (const [maxListed, maxRemembered] of SIZES) {
+    body = write(maxListed, maxRemembered);
+    if (body.length <= MAX_BODY) break;
   }
-  lines.push(`${where}${commit} Achilles edits this comment in place on each run.`, '');
-  return lines.join('\n');
+  return body;
 }
 
 /** One GitHub API request. Returns `{ status, json }`; a network failure is `{ status: 0, said }`. */
@@ -569,5 +589,6 @@ function holds(body, job, runUrl, entries, wrote) {
   const j = readJobs(body).get(job.key);
   // A job with nothing proven and nothing gone keeps no record, and has nothing to lose once it wrote.
   if (j === undefined) return wrote && entries.length === 0;
-  return j.run === (job.run || runUrl) && entries.slice(0, MAX_REMEMBERED).every((e) => j.proven.has(e.fingerprint));
+  const has = (max) => entries.slice(0, max).every((e) => j.proven.has(e.fingerprint));
+  return j.run === (job.run || runUrl) && (has(MAX_REMEMBERED) || (countOf(j) < j.total && has(SIZES.at(-1)[1])));
 }

@@ -207,6 +207,35 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     assert.match(one, /1 more proven finding is not listed here\./);
   });
 
+  it('a comment too long for GitHub lists fewer findings, counts them all and is still posted', async () => {
+    const LIMIT = 65_536;
+    const wordy = Array.from({ length: 20 }, (_, i) => Array.from({ length: 11 }, (_, k) => ({ ...regex(k + 1), site: { kind: 'source', file: `src/${'d-'.repeat(60)}${i}.js`, line: k + 1 }, sentence: 'x-'.repeat(400) }))).flat();
+    const gh = fakeGitHub();
+    assert.equal((await sync(gh, report(wordy))).action, 'posted');
+    const body = gh.comments[0].body;
+    assert.ok(body.length <= LIMIT, String(body.length));
+    assert.match(body, /### Achilles security: 220 proven findings/);
+    assert.equal((body.match(/^- \*\*REGEX_BLOWUP\*\*/gm) ?? []).length * 11 + Number(/^(\d+) more proven findings are not listed here\./m.exec(body)[1]), 220);
+    assert.equal(readHidden(body).proven.length, 20, 'every fingerprint is kept');
+
+    // Sixty legs with fifty findings each: the hidden lines alone are too long.
+    const fifty = (j) => Array.from({ length: 50 }, (_, i) => pattern(1, `(a${j}x${i}+)+b`));
+    const many = fakeGitHub();
+    for (let j = 0; j < 60; j += 1) assert.match((await sync(many, report(fifty(j)), { job: jobOf({ matrix: `{"n":${j}}`, run: '1' }) })).action, /^(posted|updated)$/);
+    assert.ok(many.comments[0].body.length <= LIMIT);
+    assert.equal(readJobs(many.comments[0].body).size, 60);
+  });
+
+  it('findings the comment could not name one by one are not called gone', async () => {
+    const sixty = Array.from({ length: 60 }, (_, i) => pattern(1, `(a${i}+)+b`));
+    const gh = fakeGitHub();
+    await sync(gh, report(sixty));
+    await sync(gh, report([]));
+    const body = gh.comments[0].body;
+    assert.match(body, /### Achilles security: nothing proven on this run, and the earlier findings were not all tested again/);
+    assert.equal((body.match(/^- \*\*REGEX_BLOWUP\*\*/gm) ?? []).length + Number(/^- and (\d+) more\.$/m.exec(body)[1]), 60);
+  });
+
   it('a refused read names the permission and says nothing was posted', async () => {
     const gh = fakeGitHub({ status: { GET: 404 } });
     const r = await sync(gh, report([regex(1)]));
