@@ -1010,7 +1010,12 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         ISSUE_NUMBER: ${{ steps.credda.outputs.issue-number }}
         BODY_PATH: ${{ steps.credda.outputs.body-path }}
-      run: gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$BODY_PATH"
+      run: |
+        if ! gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$BODY_PATH"; then
+          echo "::error::The Achilles comment on issue #$ISSUE_NUMBER could not be posted. The reason is in the log above this line. Check that the workflow grants 'issues: write' under 'permissions:'. The full text is on the job summary."
+          printf '### The comment was not posted\n\nThe reason is in the log of the step *Post the comment*. Check that the workflow grants `issues: write` under `permissions:`. The full text is above.\n' >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi
 
     # THE LAST STEP OF THE PRODUCT, AND THE ONE THAT IS OFF UNLESS YOU ASK.
     #

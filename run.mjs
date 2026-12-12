@@ -731,7 +731,7 @@ async function investigate() {
    * downloading an artifact or re-running anything.
    */
   const verdict = willComment
-    ? 'This report was posted as a comment on the issue.'
+    ? 'The next step posts this report as a comment on the issue. If that fails, the job is red and says so.'
     : established
       ? `Reached ${result.outcome}, but commenting is disabled for this run, so nothing was posted. The report follows in full.`
       : `Reached ${result.outcome}, which established nothing about the repository, so no comment was posted. The report follows in full.`;
@@ -923,7 +923,7 @@ async function triage() {
   }
 
   const verdict = willComment
-    ? 'This decline reply was posted as a comment on the issue.'
+    ? 'The next step posts this decline reply as a comment on the issue. If that fails, the job is red and says so.'
     : spoke
       ? `A decline reply was produced but not posted (${entitled ? `comment is '${commentMode}'` : 'this private repository has no licence'}). It follows in full.`
       : 'Credda had nothing specific to ask for in this report, so nothing was posted. That is the correct outcome for about half of all issues.';

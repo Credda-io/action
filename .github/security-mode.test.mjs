@@ -673,3 +673,32 @@ describe('an input that is blank, misspelt or of the wrong type', () => {
     assert.deepEqual(runMode('sweep', finishedEvent({}), { CREDDA_MAX_CANDIDATES: '5' }).annotations, []);
   });
 });
+
+describe('the step that posts the comment (action.yml)', () => {
+  const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
+  const at = yml.indexOf('- name: Post the comment');
+  const script = /\n      run: \|\n((?:        .*\n|\n)+)/.exec(yml.slice(at))[1].replace(/^        /gm, '');
+  const post = (ghExit) => {
+    const root = mkdtempSync(join(tmpdir(), 'credda-post-'));
+    roots.push(root);
+    writeFileSync(join(root, 'gh'), `#!/bin/sh\necho "$@" > ${join(root, 'args')}\n[ ${ghExit} = 0 ] || echo 'HTTP 403: Resource not accessible by integration' >&2\nexit ${ghExit}\n`, { mode: 0o755 });
+    writeFileSync(join(root, 'summary'), '');
+    const r = spawnSync('bash', ['-eo', 'pipefail', '-c', script], { encoding: 'utf8', env: { PATH: `${root}:${process.env.PATH}`, ISSUE_NUMBER: '7', GITHUB_REPOSITORY: 'acme/widgets', BODY_PATH: '/tmp/body.md', GITHUB_STEP_SUMMARY: join(root, 'summary') } });
+    return { ...r, args: readFileSync(join(root, 'args'), 'utf8').trim(), summary: readFileSync(join(root, 'summary'), 'utf8') };
+  };
+  it('a refused post is red, names the permission, and the summary says the comment was not posted', () => {
+    const r = post(1);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /^::error::The Achilles comment on issue #7 could not be posted\..*'issues: write'/m);
+    assert.match(r.summary, /### The comment was not posted/);
+  });
+  it('a post that worked says nothing more', () => {
+    const r = post(0);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.args, 'issue comment 7 --repo acme/widgets --body-file /tmp/body.md');
+    assert.equal(r.stdout + r.summary, '');
+  });
+  it('the job summary does not claim the comment before it is posted', () => {
+    assert.doesNotMatch(runMode('investigate', `${INVESTIGATED} ${REPORTS}`).summary, /was posted/);
+  });
+});
