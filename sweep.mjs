@@ -46,7 +46,7 @@
 // `::stop-commands::` exactly as `investigate` brackets it, so nothing in a
 // candidate body can forge a workflow command.
 
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
@@ -95,6 +95,8 @@ export async function sweep(ctx) {
 
   mkdirSync(work, { recursive: true });
   const candidatesDir = join(work, 'candidates');
+  // An earlier step of this job may have left candidates and results. They are not this run's.
+  rmSync(candidatesDir, { recursive: true, force: true });
   mkdirSync(candidatesDir, { recursive: true });
 
   /* ------------------------------- discover ------------------------------- */
@@ -151,6 +153,7 @@ export async function sweep(ctx) {
     const provenance = chosen[index];
     const reportPath = join(candidatesDir, provenance);
     const resultFile = join(work, `sweep-result-${String(index)}.json`);
+    rmSync(resultFile, { force: true });
 
     console.log(`Sweep: investigating candidate ${index + 1}/${chosen.length} (${provenance})`);
 

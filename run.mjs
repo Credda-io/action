@@ -95,7 +95,7 @@
 // written against, and this is the caller refusing to be the hole in it.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -591,6 +591,8 @@ async function investigate() {
 
   const issueFile = writeIssueFile();
   const resultFile = join(work, 'result.json');
+  // An earlier step of this job may have left one. Read after an engine that wrote nothing, it would be posted as this run's.
+  rmSync(resultFile, { force: true });
 
   console.log(`Investigating issue #${issue.number} against ${workspace} (sandbox: ${sandbox})`);
 
@@ -1094,6 +1096,8 @@ async function security() {
   const extra = parseExtraProbes(env('CREDDA_EXTRA_PROBES', ''));
   if (extra.error !== null) die(extra.error);
   const out = join(work, 'security');
+  // An earlier step of this job may have left a report here, and it must never be read as this run's.
+  rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   // `fix: true` adds --fix: the customer's own model writes a patch per proven
   // class and the check-fix gates judge it. The engine never changes the
@@ -1236,6 +1240,7 @@ async function security() {
   let kept = '';
   if (env('CREDDA_KEEP_REPORT', 'false').trim() === 'true') {
     kept = join(work, 'security-report');
+    rmSync(kept, { recursive: true, force: true });
     mkdirSync(kept, { recursive: true });
     for (const name of ['security.json', 'security.md', 'security.sarif', 'unproven.sarif']) {
       if (existsSync(join(out, name))) copyFileSync(join(out, name), join(kept, name));

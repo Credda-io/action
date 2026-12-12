@@ -409,3 +409,62 @@ describe('the end of a security run in the log', () => {
     assert.doesNotMatch(nothing.stdout, /^::warning/m);
   });
 });
+
+/**
+ * run.mjs in any mode against a stand-in engine whose source is given. `steps`
+ * runs it again in the same job (the same RUNNER_TEMP), as a workflow that uses
+ * this action twice does, each time with its own engine source.
+ */
+const ENGINE_HEAD = "import { writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\nconst args = process.argv.slice(2);\nconst opt = (n) => args[args.indexOf(n) + 1];\n";
+const LABELED = { action: 'labeled', label: { name: 'credda' }, issue: { number: 7, title: 't', body: 'b' }, repository: { private: false } };
+const CLEAN_REPORT = { schemaVersion: 1, engineVersion: '0.1.31', installed: true, findings: [], probes: [{ id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION', verdict: 'CLEAN' }], fuzz: { functions: 1, calls: 9 } };
+const writeReport = (report) => `writeFileSync(join(opt('--out'), 'security.json'), ${JSON.stringify(typeof report === 'string' ? report : JSON.stringify(report))});`;
+
+function runMode(mode, steps, env = {}, metering = null) {
+  const root = mkdtempSync(join(tmpdir(), 'credda-mode-'));
+  roots.push(root);
+  mkdirSync(join(root, 'engine', 'bundle'), { recursive: true });
+  mkdirSync(join(root, 'ws'));
+  writeFileSync(join(root, 'event.json'), JSON.stringify(LABELED));
+  if (metering !== null) writeFileSync(join(root, 'engine', 'bundle', 'metering.mjs'), metering);
+  let last;
+  for (const source of [steps].flat()) {
+    writeFileSync(join(root, 'engine', 'bundle', 'reef.mjs'), ENGINE_HEAD + source);
+    for (const f of ['summary.md', 'output']) writeFileSync(join(root, f), '');
+    const r = spawnSync(process.execPath, [join(ROOT, 'run.mjs')], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      env: {
+        PATH: process.env.PATH, CREDDA_MODE: mode, CREDDA_ACTION_ROOT: ROOT, CREDDA_ENGINE_ROOT: join(root, 'engine'), CREDDA_METERING_URL: '',
+        GITHUB_WORKSPACE: join(root, 'ws'), RUNNER_TEMP: join(root, 'tmp'), GITHUB_OUTPUT: join(root, 'output'), GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
+        GITHUB_REPOSITORY: 'acme/widgets', GITHUB_RUN_ID: '42', GITHUB_EVENT_PATH: join(root, 'event.json'), ...env,
+      },
+    });
+    const output = readFileSync(join(root, 'output'), 'utf8');
+    const outputs = Object.fromEntries(output.split('\n').filter((l) => l !== '').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    last = { ...r, root, outputs, summary: readFileSync(join(root, 'summary.md'), 'utf8'), annotations: r.stdout.split('\n').filter((l) => /^::(?:error|warning)/.test(l)) };
+  }
+  return last;
+}
+
+const INVESTIGATED = "if (args[0] === 'investigate') writeFileSync(opt('--out'), JSON.stringify({ investigationId: 'inv_1', outcome: 'SOME_OUTCOME', establishedSomething: true }));";
+const REPORTS = "else process.stdout.write('# The report\\n');";
+
+describe('a result left by an earlier step of the same job', () => {
+  it('investigate: an engine that writes no result is red, and the old report is not posted again', () => {
+    const r = runMode('investigate', [`${INVESTIGATED} ${REPORTS}`, `if (args[0] === 'investigate') process.exit(1); ${REPORTS}`]);
+    assert.equal(r.status, 1, r.summary);
+    assert.equal(r.outputs['should-post'], undefined);
+    assert.match(r.annotations.join('\n'), /^::error::Credda did not record a result/m);
+  });
+  it('security: an engine that exits 0 and writes no report is red', () => {
+    const r = runMode('security', [writeReport(CLEAN_REPORT), '']);
+    assert.equal(r.status, 1, r.summary);
+    assert.equal(r.outputs['security-findings'], undefined);
+  });
+  it('sweep: the candidates of an earlier step are not investigated as this run\'s', () => {
+    const r = runMode('sweep', ["if (args[0] === 'discover') writeFileSync(join(opt('--out'), '01-old.md'), 'c');", '']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.outputs.candidates, '0');
+  });
+});
