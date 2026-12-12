@@ -30,8 +30,8 @@
 // Everything here except the last block is a function of values plus a `fetch`
 // handed in, so .github/ci-verdict.test.mjs runs it against a fake GitHub API.
 
-import { appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { appendFileSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { classifyFailingStep, classifyJobOutcome, findFailedStep } from './vendor/ci-verdict/attribution.js';
 import { jobFactsFrom } from './vendor/ci-verdict/payload.js';
@@ -267,7 +267,17 @@ export async function runCiVerdict({ fetch, on, token, apiUrl, repository, runId
 }
 
 // The step. Exits 0 on every path, including a crash in the code above.
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Compared by real path, as launcher/fetch-engine.mjs does: Node resolves a symlink in `import.meta.url` and not in
+// `argv[1]`, so on a runner whose action directory is behind one the step did nothing and said nothing.
+function isMainModule() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (process.argv[1] !== undefined && isMainModule()) {
   try {
     const summaryPath = process.env.GITHUB_STEP_SUMMARY ?? '';
     const text = await runCiVerdict({
