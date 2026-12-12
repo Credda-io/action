@@ -32,6 +32,7 @@ import {
   nothingProvenText,
   oneLine,
   packageWords,
+  PROVEN_WORDS,
   ranText,
   reachSummaryText,
   reachWarning,
@@ -147,6 +148,8 @@ export function readFindings(path, deliveryPath = '') {
     site: firstLine(siteText(f.site)),
     fuzzFunction: typeof f.fuzz?.function === 'string' ? firstLine(f.fuzz.function) : '',
     sentence: firstLine(f.sentence),
+    // The job summary's own plain words for the class, or null for a class it has none for.
+    words: Object.hasOwn(PROVEN_WORDS, f.class) ? PROVEN_WORDS[f.class] : null,
     program: typeof f.program === 'string' ? f.program : '',
     fix: fixFor(parsed.fixes, delivered, f.id),
     // '' on a report of one package; the path (or `.`) on a workspace report, from the id's prefix.
@@ -272,7 +275,7 @@ export function slackMessage({ repository, mode, outcome, runUrl, findings, unpr
     // The URL passed pullRequestUrl, so it holds no character mrkdwn acts on.
     const fix = f.fix ? `\n${mrkdwn(f.fix.text)}${f.fix.url ? ` <${f.fix.url}|${f.fix.url}>` : ''}` : '';
     const room = SLACK_TEXT_LIMIT - head.length - fix.length - 1;
-    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `${head}${slackText(`${where}\n${f.sentence}`, room)}${fix}` } });
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `${head}${slackText(`${where}\n${f.words ? `${f.words.what} Usual fix: ${f.words.fix}\n` : ''}${f.sentence}`, room)}${fix}` } });
   }
   if (findings.length > 5) {
     blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${findings.length - 5} more proven finding(s) on the job summary.` }] });
@@ -334,7 +337,7 @@ export async function sendSlack({ webhookUrl, message, fetch, timeoutMs = TIMEOU
 
 /* ------------------------------ issue bodies ------------------------------ */
 
-const issueTitle = (f) => cap(`Credda: ${findingWords(f)}`, 255, '...');
+const issueTitle = (f) => cap(`Achilles: ${findingWords(f)}`, 255, '...');
 
 /** Says where the exploit is when it does not fit. */
 const programNote = (f, runUrl) =>
@@ -345,13 +348,14 @@ export { markdownText };
 
 export function linearDescription(f, runUrl, fp) {
   const head = [
+    ...(f.words ? [`${f.words.what} Usual fix: ${f.words.fix}`, ''] : []),
     markdownText(f.sentence),
     '',
     `CWE: ${markdownText(f.cwe || 'n/a')}`,
     `Site: ${markdownText(f.site || 'not stated')}`,
     ...(f.package ? [`Package: ${markdownText(f.package === '.' ? 'the workspace root' : f.package)}`] : []),
-    `Credda finding id: ${markdownText(f.id)}`,
-    `Credda fingerprint: ${fp}`,
+    `Achilles finding id: ${markdownText(f.id)}`,
+    `Achilles fingerprint: ${fp}`,
     ...(f.fix ? [`${markdownText(f.fix.text)}${f.fix.url ? ` ${f.fix.url}` : ''}`] : []),
     '',
   ];
@@ -372,12 +376,13 @@ const t = (text, marks) => ({ type: 'text', text: String(text) === '' ? '-' : St
 /** The issue description in Atlassian Document Format. Text nodes are plain text, so no markup forms. */
 export function jiraDescription(f, runUrl, fp) {
   const content = [
+    ...(f.words ? [p(t(`${f.words.what} Usual fix: ${f.words.fix}`))] : []),
     p(t(cap(f.sentence || f.class, 2000))),
     p(t(`CWE: ${f.cwe || 'n/a'}`)),
     p(t(`Site: ${cap(f.site || 'not stated', 2000)}`)),
     ...(f.package ? [p(t(`Package: ${cap(f.package === '.' ? 'the workspace root' : f.package, 2000)}`))] : []),
-    p(t(`Credda finding id: ${cap(f.id, 2000)}`)),
-    p(t(`Credda fingerprint: ${fp}`)),
+    p(t(`Achilles finding id: ${cap(f.id, 2000)}`)),
+    p(t(`Achilles fingerprint: ${fp}`)),
     ...(f.fix ? [f.fix.url ? p(t(`${f.fix.text} `), t(f.fix.url, [{ type: 'link', attrs: { href: f.fix.url } }])) : p(t(f.fix.text))] : []),
   ];
   const run = runUrl ? [p(t('Run: '), t(runUrl, [{ type: 'link', attrs: { href: runUrl } }]))] : [];

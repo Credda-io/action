@@ -103,8 +103,28 @@ export function readHidden(body) {
   return { proven: read('proven'), gone: read('gone') };
 }
 
+/** What an earlier comment remembered of each fingerprint: its class, and the last head commit it was proven on ('' when unknown). */
+export function readWas(body) {
+  const was = new Map();
+  for (const m of String(body ?? '').matchAll(/^<!-- credda:was (csec-[0-9a-f]{16}) ([A-Z][A-Z0-9_]{0,63})(?: ([0-9a-f]{40}))? -->$/gm)) was.set(m[1], { cls: m[2], sha: m[3] ?? '' });
+  return was;
+}
+
+/** Whether this run tested `cls` again and found nothing: at least one check of it ran, and every one came back CLEAN. */
+function ranClean(result, cls) {
+  const probes = (Array.isArray(result?.probes) ? result.probes : []).filter((p) => p?.class === cls);
+  return probes.length > 0 && probes.every((p) => p.verdict === 'CLEAN');
+}
+
+/** One finding that was proven before and is not proven now: both commits, and whether it was really tested again. */
+function goneLine(fp, was, result, headSha) {
+  const on = headSha ? `commit \`${headSha.slice(0, 7)}\`` : 'this run';
+  const before = was ? `**${was.cls}** (\`${fp}\`) was proven on ${was.sha ? `commit \`${was.sha.slice(0, 7)}\`` : 'an earlier commit'}.` : `\`${fp}\` was proven on an earlier commit.`;
+  if (was && ranClean(result, was.cls)) return `- ${before} On ${on} every ${was.cls} check ran and none proved it.`;
+  return `- ${before} On ${on} it was not proven, but its check did not run to a clean result, so this does not show it is fixed.`;
+}
+
 const hiddenLine = (name, fps) => `<!-- credda:${name}${fps.slice(0, MAX_REMEMBERED).map((f) => ` ${f}`).join('')} -->`;
-const fpList = (fps) => fps.slice(0, MAX_LISTED).map((f) => `\`${f}\``).join(', ') + (fps.length > MAX_LISTED ? ` and ${fps.length - MAX_LISTED} more` : '');
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** One finding as a list item. Text from the scanned repository is a code span or escaped. */
@@ -131,7 +151,16 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
   const gone = [...new Set([...before.proven, ...before.gone])].filter((f) => !now.includes(f));
   const commit = headSha ? ` The pull request's head was \`${headSha.slice(0, 7)}\` when this run started.` : '';
   const where = `The full report is on the job summary of [this run](${runUrl}).`;
-  const lines = [MARKER, hiddenLine('proven', now), hiddenLine('gone', gone), ''];
+  const was = earlier === null ? new Map() : readWas(earlier);
+  for (const e of entries) was.set(e.fingerprint, { cls: String(e.finding.class), sha: headSha ?? '' });
+  const remembered = [...now, ...gone].slice(0, MAX_REMEMBERED).flatMap((fp) => {
+    const w = was.get(fp);
+    return w && /^[A-Z][A-Z0-9_]{0,63}$/.test(w.cls) ? [`<!-- credda:was ${fp} ${w.cls}${w.sha ? ` ${w.sha}` : ''} -->`] : [];
+  });
+  const goneLines = gone.slice(0, MAX_LISTED).map((fp) => goneLine(fp, was.get(fp), result, headSha));
+  if (gone.length > MAX_LISTED) goneLines.push(`- and ${gone.length - MAX_LISTED} more.`);
+  const retested = gone.length > 0 && gone.every((fp) => was.has(fp) && ranClean(result, was.get(fp).cls));
+  const lines = [MARKER, hiddenLine('proven', now), hiddenLine('gone', gone), ...remembered, ''];
   if (entries.length > 0) {
     const n = (result.findings ?? []).length;
     lines.push(`### Achilles security: ${plural(n, 'proven finding')}`, '');
@@ -143,18 +172,13 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
       lines.push(`${plural(rest, 'more proven finding')} ${rest === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
     }
     if (gone.length > 0) {
-      lines.push(`No longer proven on this run: ${fpList(gone)}.`, '');
+      lines.push('No longer proven on this run:', '', ...goneLines, '');
       // A finding in code this run did not exercise was not tested, so its absence is not a fix.
       if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run,** so a finding no longer proven may not have been tested. The job summary says what was not exercised.', '');
     }
   } else {
-    lines.push('### Achilles security: the earlier findings no longer prove', '');
-    lines.push(
-      gone.length > 0
-        ? `An earlier run listed ${fpList(gone)} here. On this run no exploit proved ${gone.length === 1 ? 'it' : 'them'} again.`
-        : 'An earlier run listed findings here. On this run no exploit proved them again.',
-      '',
-    );
+    lines.push(retested ? '### Achilles security: the earlier findings no longer prove' : '### Achilles security: nothing proven on this run, and the earlier findings were not all tested again', '');
+    lines.push(...(gone.length > 0 ? goneLines : ['An earlier run listed findings here. On this run no exploit proved them again.']), '');
     const warning = reachWarning(result);
     if (warning !== null) lines.push(`**${warning.lead}** ${warning.why}`, '');
     else if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run.** The job summary says what.', '');

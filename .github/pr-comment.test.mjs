@@ -173,14 +173,14 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     await sync(gh, report([fuzzed]));
     const body = gh.comments[0].body;
     assert.match(body, /1 proven finding\n/);
-    assert.ok(body.includes(`No longer proven on this run: \`${securityFingerprint(regex(10), {})}\`.`));
+    assert.match(body, /No longer proven on this run:\n\n- \*\*REGEX_BLOWUP\*\* \(`csec-[0-9a-f]{16}`\) was proven on commit `aaaaaaa`\./);
   });
 
   it('a finding that stopped proving on a partly exercised run says it may not have been tested', async () => {
     const gh = fakeGitHub();
     await sync(gh, report([regex(10), fuzzed]));
     await sync(gh, { ...report([fuzzed]), untested: ['src/parse.js'] });
-    assert.match(gh.comments[0].body, /No longer proven on this run: .*\n\n\*\*Part of what was in scope was not exercised on this run,\*\* so a finding no longer proven may not have been tested\./);
+    assert.match(gh.comments[0].body, /No longer proven on this run:\n\n- .*\n\n\*\*Part of what was in scope was not exercised on this run,\*\* so a finding no longer proven may not have been tested\./);
     // A fully exercised run does not add it.
     const full = commentBody({ result: report([fuzzed]), earlier: gh.comments[0].body.replace(/^<!-- credda:proven .*$/m, `<!-- credda:proven ${securityFingerprint(regex(10), {})} -->`), runUrl: RUN, headSha: SHA });
     assert.doesNotMatch(full, /Part of what was in scope/);
@@ -219,13 +219,40 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     const body = gh.comments[0].body;
     assert.ok(body.startsWith(MARKER));
     assert.match(body, /### Achilles security: the earlier findings no longer prove/);
-    assert.ok(body.includes(`An earlier run listed \`${securityFingerprint(regex(10), {})}\` here. On this run no exploit proved it again.`));
+    assert.ok(body.includes(`- **REGEX_BLOWUP** (\`${securityFingerprint(regex(10), {})}\`) was proven on commit \`aaaaaaa\`. On commit \`aaaaaaa\` every REGEX_BLOWUP check ran and none proved it.`));
     assert.match(body, /That is not an audit/);
-    assert.doesNotMatch(body, /\*\*REGEX_BLOWUP\*\*/);
     assert.deepEqual(readHidden(body).proven, []);
     // A third clean run still names what stopped proving.
     await sync(gh, report([]));
     assert.ok(gh.comments[0].body.includes(securityFingerprint(regex(10), {})));
+  });
+
+  it('names the commit it was proven on and the commit it was tested again on', async () => {
+    const before = commentBody({ result: report([regex(10)]), earlier: null, runUrl: RUN, headSha: 'a'.repeat(40) });
+    const after = commentBody({ result: report([]), earlier: before, runUrl: RUN, headSha: 'b'.repeat(40) });
+    assert.match(after, /was proven on commit `aaaaaaa`\. On commit `bbbbbbb` every REGEX_BLOWUP check ran and none proved it\./);
+    // A third run keeps the commit of the proof.
+    const third = commentBody({ result: report([]), earlier: after, runUrl: RUN, headSha: 'c'.repeat(40) });
+    assert.match(third, /was proven on commit `aaaaaaa`\. On commit `ccccccc` every/);
+  });
+
+  it('does not call a finding gone when its check abstained, timed out or never ran', () => {
+    const before = commentBody({ result: report([regex(10)]), earlier: null, runUrl: RUN, headSha: 'a'.repeat(40) });
+    const clean = { id: 'PATH_TRAVERSAL', class: 'PATH_TRAVERSAL', verdict: 'CLEAN', site: { kind: 'package' } };
+    for (const probes of [[clean], ...['ABSTAINED', 'TIMED_OUT', 'CRASHED', 'NOT_RUN', 'CLAIMED', 'REFUSED'].map((verdict) => [clean, { id: 'REGEX_BLOWUP', class: 'REGEX_BLOWUP', verdict, site: { kind: 'source' } }])]) {
+      const after = commentBody({ result: { ...report([]), probes }, earlier: before, runUrl: RUN, headSha: 'b'.repeat(40) });
+      assert.doesNotMatch(after, /no longer prove/);
+      assert.match(after, /not all tested again/);
+      assert.match(after, /its check did not run to a clean result, so this does not show it is fixed\./);
+    }
+  });
+
+  it('reads a comment an earlier version wrote, which names no class or commit', () => {
+    const fp = securityFingerprint(regex(10), {});
+    const old = `${MARKER}\n<!-- credda:proven ${fp} -->\n<!-- credda:gone -->\n`;
+    const after = commentBody({ result: report([]), earlier: old, runUrl: RUN, headSha: SHA });
+    assert.ok(after.includes(`- \`${fp}\` was proven on an earlier commit.`));
+    assert.doesNotMatch(after, /no longer prove/);
   });
 
   it('a self-resolve on a run that could not exercise the code says so', async () => {
