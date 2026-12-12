@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { alsoThroughText, CANNOT_PROVE, claimsSection, codeSpan, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityClaims, securityCounts, unprovenSection } from '../findings.mjs';
+import { alsoThroughText, CANNOT_PROVE, claimsSection, codeSpan, FUZZ_CLAIM, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityClaims, securityCounts, unprovenSection } from '../findings.mjs';
 import { readFindings, slackMessage } from '../integrations.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -341,6 +341,16 @@ describe('claims (engine v0.1.31: CLAIMED and REFUSED)', () => {
       claimed: [['REGEX_BLOWUP', 2], ['SSRF (Python)', 1], ['fuzzer: slow input', 1], ['fuzzer: memory exhaustion', 1]],
       refused: [['PROTOTYPE_POLLUTION', 1]],
     });
+  });
+  it('the engine wording and coverage this action relies on were read from the engine it ships', () => {
+    // An engine bump fails here on purpose. Before changing the version, read in that engine's source
+    // (core packages/repository/src/probe-verdict.ts): reproducerDropReason() for the sentence below, and
+    // WITNESSABLE_CLASSES for CANNOT_PROVE. If `fuzz.dropped[]` has a `verdict` by then, read that instead.
+    const lock = JSON.parse(readFileSync(join(ROOT, 'engine.lock.json'), 'utf8'));
+    assert.equal(lock.version, 'v0.1.31', 'the engine changed: check FUZZ_CLAIM and CANNOT_PROVE against it, then update this line');
+    const sentence = 'the reproducer claimed the hit again in a fresh container, and no witness covers a fuzz reproducer yet, so it is not a finding (CLAIMED: x)';
+    assert.equal(claimedHit('slow').reason, sentence);
+    assert.ok(sentence.startsWith(FUZZ_CLAIM));
   });
   it('a report with no probe list has no count, never zero', () => {
     assert.equal(securityClaims({ findings: [] }), null);

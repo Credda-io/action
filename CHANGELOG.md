@@ -19,8 +19,9 @@ Not on `@v1` yet.
   the number of claims. `security-findings` is unchanged.
 - **Reach:** a probe that ended in a claim or a refused claim now counts as having
   reached your code, so `security-reach` says `limited` less often.
-- **What to do:** nothing. Gate on `security-claims` only if you want to stop on
-  results that may be wrong.
+- **What to do:** nothing. Do not gate a merge on `security-claims` blindly: on our
+  npm scorecard 12 of 29 claims also fired on versions that were already fixed
+  (engine `0b178cfe`, 2026-12-07, one run per mode).
 
 ## 2026-12-12: engine v0.1.31
 

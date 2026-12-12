@@ -254,10 +254,17 @@ function probeVerdicts(result) {
 
 /**
  * How the engine starts the reason of a fuzz hit that fired again in a fresh
- * container and stopped at a claim (`reproducerDropReason`, engine v0.1.31). A
- * dropped hit with any other reason did not fire again, so it is not a claim.
+ * container and stopped at a claim (`reproducerDropReason` in core's
+ * packages/repository/src/probe-verdict.ts). A dropped hit with any other reason
+ * did not fire again, so it is not a claim.
+ *
+ * READING A SENTENCE IS A STOPGAP. The engine knows the verdict and drops it:
+ * `fuzz.dropped[]` has `kind`, `target`, `iteration` and `reason` only. The fix is
+ * an added `verdict` on each dropped hit (CLAIMED, CLEAN, ...), read here instead.
+ * Until then security-reach.test.mjs pins the engine's whole sentence and the
+ * engine version it was read from, so an engine bump fails there, not silently.
  */
-const FUZZ_CLAIM = 'the reproducer claimed the hit again in a fresh container';
+export const FUZZ_CLAIM = 'the reproducer claimed the hit again in a fresh container';
 
 /** What each fuzz hit kind is called on the job summary. */
 const FUZZ_KIND_WORDS = { pollution: 'prototype pollution', recursion: 'uncontrolled recursion', slow: 'slow input', oom: 'memory exhaustion' };

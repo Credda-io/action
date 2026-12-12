@@ -722,9 +722,10 @@ outputs:
   security-claims:
     description: >-
       In security mode, how many probe successes and fuzzer hits nothing
-      independent confirmed. A claim is not a finding and may be wrong, so gate
-      on it only if you want to look at each one. The job summary counts them by
-      class. Empty in the other modes, and when the engine listed no probes.
+      independent confirmed. A claim is not a finding, and many are wrong: on our
+      npm scorecard 12 of 29 claims also fired on versions that were already
+      fixed (engine 0b178cfe, 2026-12-07, one run per mode). Do not gate a merge
+      on it blindly. The job summary counts them by class. Empty in the other modes, and when the engine listed no probes.
     value: ${{ steps.credda.outputs.security-claims }}
   sarif-path:
     description: In security mode, absolute path of the SARIF file on the runner.

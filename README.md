@@ -235,10 +235,14 @@ jobs:
 The job stays green whatever is found. The `security-findings` output counts
 only proven findings. A count above zero is safe to block a merge on. **A count
 of zero is not a full pass:** it says nothing about the classes in the second
-part of the table above, or about Python. Every job summary says so. To stop on
-claims too, gate on `security-claims`, and expect some of them to be wrong. The
-job goes red only when the probes could not run, because a count of zero from a
-run that never happened would read exactly like a clean repository.
+part of the table above, or about Python. Every job summary says so. The job goes
+red only when the probes could not run, because a count of zero from a run that
+never happened would read exactly like a clean repository.
+
+**Do not gate a merge on `security-claims` blindly.** On our npm scorecard, 12 of
+29 claims also fired on versions that were already fixed (engine `0b178cfe`,
+2026-12-07, one run per mode, npm packages only). Use it to decide what a person
+should look at.
 
 #### What this run reached
 
@@ -924,7 +928,7 @@ If you have pinned either input explicitly, nothing here affects you.
 | Output | Mode | Value |
 | --- | --- | --- |
 | `security-findings` | security | How many findings were proven. Claims are not counted, so `0` says nothing about the classes that can only be reported as claims. See *Security mode*. |
-| `security-claims` | security | How many probe successes and fuzzer hits nothing independent confirmed. Not findings, and some may be wrong. Empty when the engine listed no probes. |
+| `security-claims` | security | How many probe successes and fuzzer hits nothing independent confirmed. Not findings, and many are wrong: 12 of 29 fired on already fixed versions on our npm scorecard. See *Security mode* before you gate on it. Empty when the engine listed no probes. |
 | `sarif-path` | security | Absolute path of the SARIF file on the runner. |
 | `security-fixes` | security | With `fix` on, how many fixes the check-fix gates proved (`FIX_PROVEN`). Empty when `fix` is off. |
 | `fix-patches` | security | With `fix` on, a directory on the runner holding each proven patch and its pull request body, for `actions/upload-artifact`. Empty when no fix was proven. |
