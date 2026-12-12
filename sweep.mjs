@@ -52,7 +52,7 @@ import { join } from 'node:path';
 
 import { deliverPullRequest } from './deliver-core.mjs';
 import { branchNameForFinding, decideDelivery, pullRequestTitleForFinding } from './delivery.mjs';
-import { unreadSource } from './findings.mjs';
+import { fitBody, unreadSource } from './findings.mjs';
 
 /** A guard token a candidate body cannot know, to suspend workflow commands. */
 function guardToken() {
@@ -267,7 +267,7 @@ export async function sweep(ctx) {
     writeFileSync(patchFile, String(patch.stdout), 'utf8');
     writeFileSync(
       bodyFile,
-      `${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`,
+      fitBody(`${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`, runUrl()),
       'utf8',
     );
 

@@ -114,6 +114,7 @@ import {
   fenceFor,
   findingIntro,
   findingPackage,
+  fitBody,
   fitMarkdown,
   LINE_BREAK,
   missedText,
@@ -691,7 +692,11 @@ async function investigate() {
   }
 
   const reportFile = join(work, 'report.md');
-  writeFileSync(reportFile, `${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`, 'utf8');
+  const reportText = `${String(report.stdout).trimEnd()}\n\n[Action run](${runUrl()})\n`;
+  writeFileSync(reportFile, reportText, 'utf8');
+  // What the comment and the pull request carry. GitHub refuses a longer body outright, and the report would reach nobody.
+  const bodyFile = join(work, 'body.md');
+  writeFileSync(bodyFile, fitBody(reportText, runUrl()), 'utf8');
 
   /*
    * The job summary always gets the report, whatever the outcome.
@@ -787,7 +792,7 @@ ${readFileSync(reportFile, 'utf8')}
   // published interface and means the report; `body-path` is what the single
   // posting step reads, and both modes write it, so there is one posting step
   // rather than one per mode with a predicate each.
-  output('body-path', reportFile);
+  output('body-path', bodyFile);
 }
 
 /* ---------------------------------- triage --------------------------------- */
@@ -889,7 +894,7 @@ async function triage() {
   let commentFile = '';
   if (spoke) {
     commentFile = join(work, 'decline-reply.md');
-    writeFileSync(commentFile, `${comment}\n\n${footer()}\n`, 'utf8');
+    writeFileSync(commentFile, fitBody(`${comment}\n\n${footer()}\n`, runUrl()), 'utf8');
   }
 
   const verdict = willComment

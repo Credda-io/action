@@ -60,6 +60,13 @@ export function fitMarkdown(text, max, note, size = (s) => s.length) {
   return [...kept, ...(fence === null ? [] : [fence]), ...(details > 0 ? ['</details>'] : []), '', note, ''].join('\n');
 }
 
+/** The longest comment or pull request body this action sends. GitHub refuses one over 65,536 characters. */
+const BODY_LIMIT = 65_000;
+
+/** A comment or pull request body GitHub accepts: whole, or cut with a link to the run. */
+export const fitBody = (text, runUrl) =>
+  fitMarkdown(text, BODY_LIMIT, `**The rest was cut,** because GitHub limits the length of a comment. The full text is on the job summary of [this run](${runUrl}).`);
+
 /** Markdown text from the scanned repository: every ASCII punctuation mark escaped, so no link, image, HTML or markup forms. */
 export const markdownText = (text) => String(text).replace(/[!-/:-@[-`{-~]/g, '\\$&');
 

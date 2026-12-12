@@ -619,3 +619,19 @@ describe('a job summary GitHub would refuse for its size', () => {
     assert.match(r.summary, /\*\*The rest of this summary was cut\.\*\*/);
   });
 });
+
+describe('a comment or pull request body GitHub would refuse for its length', () => {
+  it('investigate: the body is cut to fit and links the run, and report-path keeps the whole report', () => {
+    const r = runMode('investigate', `${INVESTIGATED} else process.stdout.write('line of a report\\n'.repeat(5000));`);
+    assert.equal(r.status, 0, r.stderr);
+    const body = readFileSync(r.outputs['body-path'], 'utf8');
+    assert.ok(body.length <= 65_536, String(body.length));
+    assert.match(body, /The full text is on the job summary of \[this run\]\(https:\/\/github\.com\/acme\/widgets\/actions\/runs\/42\)/);
+    assert.ok(readFileSync(r.outputs['report-path'], 'utf8').length > 80_000);
+    assert.ok(r.summary.length > 80_000);
+  });
+  it('a short report is posted as it is', () => {
+    const r = runMode('investigate', `${INVESTIGATED} ${REPORTS}`);
+    assert.equal(readFileSync(r.outputs['body-path'], 'utf8'), readFileSync(r.outputs['report-path'], 'utf8'));
+  });
+});
