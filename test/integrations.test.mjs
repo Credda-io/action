@@ -848,3 +848,11 @@ describe('off by default (action.yml)', () => {
     }
   });
 });
+
+describe('the ticket fingerprint', () => {
+  // NEVER RENAME THIS PREFIX, whatever the product is called. Linear and Jira find the open ticket for a finding by
+  // searching for this exact value. Change it and every open finding gets a second ticket on the next run.
+  it('starts with creddafp, the prefix every ticket already filed carries', () => {
+    assert.match(fingerprint('acme/widgets', { id: 'PROTOTYPE_POLLUTION', class: 'PROTOTYPE_POLLUTION' }), /^creddafp[0-9a-f]{20}$/);
+  });
+});
