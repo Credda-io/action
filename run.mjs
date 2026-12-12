@@ -102,6 +102,7 @@ import { pathToFileURL } from 'node:url';
 import { decideDelivery } from './delivery.mjs';
 import { DEFAULT_LABELS, deprecationWarning, matchLabel, parseLabels } from './labels.mjs';
 import {
+  byteSize,
   claimsSection,
   alsoThroughText,
   classToken,
@@ -113,6 +114,7 @@ import {
   fenceFor,
   findingIntro,
   findingPackage,
+  fitMarkdown,
   LINE_BREAK,
   missedText,
   nextSteps,
@@ -383,12 +385,19 @@ function runUrl() {
   return `${env('GITHUB_SERVER_URL', 'https://github.com')}/${env('GITHUB_REPOSITORY')}/actions/runs/${env('GITHUB_RUN_ID', '0')}`;
 }
 
-function writeSummary(text) {
+/** GitHub refuses a step's whole summary when it is over 1 MiB, so the rest is cut here, and the cut is said. */
+const SUMMARY_LIMIT = 1_000_000;
+let summaryUsed = 0;
+
+function writeSummary(whole) {
   // GITHUB_STEP_SUMMARY is optional in the environment only because this script
   // is runnable outside a job for local checks, so a missing one is skipped
   // rather than fatal.
   const summaryFile = process.env['GITHUB_STEP_SUMMARY'];
-  if (summaryFile !== undefined && summaryFile !== '') appendFileSync(summaryFile, text, 'utf8');
+  if (summaryFile === undefined || summaryFile === '' || summaryUsed >= SUMMARY_LIMIT) return;
+  const text = fitMarkdown(whole, SUMMARY_LIMIT - summaryUsed, '**The rest of this summary was cut.** GitHub shows at most 1 MiB for one step.', byteSize);
+  summaryUsed = text === whole ? summaryUsed + byteSize(text) : SUMMARY_LIMIT;
+  appendFileSync(summaryFile, text, 'utf8');
 }
 
 /* --------------------------------- metering -------------------------------- */
@@ -1279,8 +1288,9 @@ async function security() {
   output('security-report-path', kept);
 }
 
-/** The most exploit text the summary embeds; GitHub refuses a step summary over 1 MiB. */
+/** The most the summary gives to exploit programs, and to the words of the findings, in bytes. Together they stay under SUMMARY_LIMIT. */
 const SUMMARY_EXPLOIT_BUDGET = 512 * 1024;
+const SUMMARY_FINDINGS_BUDGET = 320 * 1024;
 
 /** The job summary: each proven finding with the exploit that proved it, then what the run reached. */
 function securitySummary(findings, attempted, fuzzed, result) {
@@ -1313,11 +1323,13 @@ function securitySummary(findings, attempted, fuzzed, result) {
     '',
   );
   let budget = SUMMARY_EXPLOIT_BUDGET;
+  let words = SUMMARY_FINDINGS_BUDGET;
   if (findings.length === 0) {
     lines.push(nothingProvenText(securityClaims(result)?.total), '');
   } else {
     lines.push(`### ${findings.length} proven finding${findings.length === 1 ? '' : 's'}`, '');
     for (const [i, one] of findings.entries()) {
+      const from = lines.length;
       lines.push(...findingIntro(one, i + 1, result));
       // The site's file name and the sentence come from the scanned repository,
       // so neither can form markup here: the path is a code span it cannot
@@ -1331,17 +1343,31 @@ function securitySummary(findings, attempted, fuzzed, result) {
       if (one.sentence) lines.push(`  ${plain(String(one.sentence).replace(/^Error: /, ''), 1200)}`);
       const also = alsoThroughText(one, codeSpan);
       if (also) lines.push(`  ${also}`);
+      words -= byteSize(lines.slice(from).join('\n'));
+      if (words < 0) {
+        // The rest are counted, never dropped in silence. The sections after this one still fit.
+        lines.length = from;
+        const rest = findings.length - i;
+        lines.push(
+          `**${rest} more proven finding${rest === 1 ? ' is' : 's are'} not shown here,** because GitHub limits the size of this page. ` +
+            "`security.json` lists every one: set `keep-report: 'true'` to keep it.",
+          '',
+        );
+        break;
+      }
       const program = one.program ? String(one.program) : '';
-      if (program && program.length <= budget) {
-        budget -= program.length;
-        const fence = fenceFor(program);
+      const fence = fenceFor(program);
+      // Every line ending, so no line of the program escapes the list item's indentation.
+      const shown = program === '' ? [] : program.split(LINE_BREAK).map((line) => `  ${line}`);
+      const size = byteSize(shown.join('\n'));
+      if (program && size <= budget) {
+        budget -= size;
         lines.push(
           '',
           '  <details><summary>The exploit that proved it</summary>',
           '',
           `  ${fence}${exploitLanguage(one)}`,
-          // Every line ending, so no line of the program escapes the list item's indentation.
-          ...program.split(LINE_BREAK).map((line) => `  ${line}`),
+          ...shown,
           `  ${fence}`,
           '',
           '  </details>',

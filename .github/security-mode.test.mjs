@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { extraProbeEnv, extraProbesLines, parseExtraProbes } from '../findings.mjs';
+import { extraProbeEnv, extraProbesLines, fitMarkdown, parseExtraProbes } from '../findings.mjs';
 import { download } from '../launcher/fetch-engine.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -572,4 +572,50 @@ describe('a security.json that holds no findings list is red, never "0 findings"
       assert.match(r.annotations.join('\n'), /^::error::Achilles security wrote a result /);
     });
   }
+});
+
+describe('fitMarkdown', () => {
+  it('leaves text that fits alone, and cuts the rest at a line end with the note outside any fence or <details>', () => {
+    assert.equal(fitMarkdown('a\nb', 10, 'cut'), 'a\nb');
+    const text = `# Report\n\n<details><summary>x</summary>\n\n\`\`\`\`js\n${'code();\n'.repeat(500)}\`\`\`\`\n\n</details>\n`;
+    const out = fitMarkdown(text, 1000, 'The rest was cut.');
+    assert.ok(out.length <= 1000, String(out.length));
+    assert.match(out, /\ncode\(\);\n````\n<\/details>\n\nThe rest was cut\.\n$/);
+  });
+  it('one line over the limit keeps a piece of it', () => {
+    const out = fitMarkdown('x'.repeat(5000), 1000, 'cut');
+    assert.ok(out.length <= 1000 && out.startsWith('xxx') && out.endsWith('cut\n'));
+  });
+});
+
+describe('a job summary GitHub would refuse for its size', () => {
+  const LIMIT = 1024 * 1024;
+  const many = (n, extra = {}) => Array.from({ length: n }, (_, i) => ({
+    id: `PROTOTYPE_POLLUTION@src/f${i}.js:${i}`, class: 'PROTOTYPE_POLLUTION', cwe: 'CWE-1321', language: 'javascript', site: { kind: 'source', file: `src/f${i}.js`, line: i + 1 },
+    sentence: `merge${i} leaves a property on Object.prototype. ${'detail '.repeat(60)}`, program: 'x();\n'.repeat(400), ...extra,
+  }));
+  it('1,000 findings: fits, counts every finding, says how many are not shown, and still says what was reached', () => {
+    const r = runMode('security', writeReport({ ...CLEAN_REPORT, findings: many(1000) }));
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(Buffer.byteLength(r.summary) < LIMIT, String(Buffer.byteLength(r.summary)));
+    assert.equal(r.outputs['security-findings'], '1000');
+    assert.match(r.summary, /### 1000 proven findings/);
+    const shown = r.summary.match(/^#### \d+\. /gm).length;
+    assert.ok(shown > 50);
+    assert.match(r.summary, new RegExp(`\\*\\*${1000 - shown} more proven findings are not shown here,\\*\\*`));
+    assert.match(r.summary, /### What this run reached/);
+  });
+  it('an exploit program is measured in bytes as it is written, not in characters', () => {
+    for (const program of ['中'.repeat(500_000), '\n'.repeat(500_000)]) {
+      const r = runMode('security', writeReport({ ...CLEAN_REPORT, findings: many(1, { program }) }));
+      assert.ok(Buffer.byteLength(r.summary) < LIMIT, String(Buffer.byteLength(r.summary)));
+      assert.match(r.summary, /The exploit is in the SARIF file/);
+    }
+  });
+  it('any other mode is cut at the limit, with a note', () => {
+    const r = runMode('investigate', `${INVESTIGATED} else process.stdout.write('line of a report\\n'.repeat(90000));`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(Buffer.byteLength(r.summary) < LIMIT);
+    assert.match(r.summary, /\*\*The rest of this summary was cut\.\*\*/);
+  });
 });

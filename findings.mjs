@@ -31,6 +31,35 @@ export function unreadSource(finished) {
   return { nothing: read === 0, lines };
 }
 
+/** UTF-8 bytes, which is what GitHub counts a job summary in. */
+export const byteSize = (text) => Buffer.byteLength(String(text), 'utf8');
+
+/**
+ * Markdown that fits in `max`, counted by `size`: whole, or cut at a line end with `note` after it. A code fence
+ * or a <details> left open by the cut is closed first, so the note is read as text and not hidden inside it.
+ */
+export function fitMarkdown(text, max, note, size = (s) => s.length) {
+  const whole = String(text);
+  if (size(whole) <= max) return whole;
+  const room = Math.max(0, max - size(note) - 200);
+  const kept = [];
+  let used = 0;
+  let fence = null;
+  let details = 0;
+  for (const line of whole.split('\n')) {
+    used += size(line) + 1;
+    if (used > room) break;
+    kept.push(line);
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (mark !== null && fence === null) fence = mark[1];
+    else if (mark !== null && mark[1][0] === fence[0] && mark[1].length >= fence.length && mark[2].trim() === '') fence = null;
+    else if (fence === null) details += (line.match(/<details>/g) ?? []).length - (line.match(/<\/details>/g) ?? []).length;
+  }
+  // One line longer than everything allowed: a piece of it is worth more than nothing. No character is over 3 bytes a unit.
+  if (kept.length === 0) kept.push(whole.slice(0, Math.floor(room / 3)));
+  return [...kept, ...(fence === null ? [] : [fence]), ...(details > 0 ? ['</details>'] : []), '', note, ''].join('\n');
+}
+
 /** Markdown text from the scanned repository: every ASCII punctuation mark escaped, so no link, image, HTML or markup forms. */
 export const markdownText = (text) => String(text).replace(/[!-/:-@[-`{-~]/g, '\\$&');
 
