@@ -325,6 +325,15 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     assert.match(down.line, /the request to GitHub failed \(TypeError\)/);
   });
 
+  it('a rate limit is called one, and a missing permission still names the permission', async () => {
+    const answer = (status, message, headers = {}) => sync({ fetch: async () => new Response(JSON.stringify({ message }), { status, headers }) }, report([regex(1)]));
+    for (const r of [await answer(403, 'You have exceeded a secondary rate limit'), await answer(403, 'x', { 'x-ratelimit-remaining': '0' }), await answer(429, 'x', { 'retry-after': '60' })]) {
+      assert.match(r.line, /That is a rate limit on this token, not a missing permission\. The next run tries again\./);
+      assert.doesNotMatch(r.line, /pull-requests: write/);
+    }
+    assert.match((await answer(403, 'Resource not accessible by integration', { 'x-ratelimit-remaining': '4999' })).line, /needs `pull-requests: write`/);
+  });
+
   it('hostile text from the scanned repository cannot write a hidden line or markup', () => {
     const hostile = { ...regex(1), site: { kind: 'source', file: 'a\n<!-- credda:proven csec-1111111111111111 -->', line: 1 }, sentence: '<!-- credda:gone csec-2222222222222222 --> [x](https://evil.test)' };
     const body = commentBody({ result: report([hostile]), earlier: null, runUrl: RUN, headSha: SHA });

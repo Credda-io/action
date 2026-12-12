@@ -389,7 +389,10 @@ async function call(fetch, url, { method = 'GET', token, body, timeoutMs }) {
     } catch {
       json = null;
     }
-    return { status: response.status, json };
+    // GitHub answers a rate limit with 403 or 429, and names it in one of these ways.
+    const limited = (response.status === 403 || response.status === 429) &&
+      (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after') || /rate limit/i.test(String(json?.message ?? '')));
+    return { status: response.status, json, limited };
   } catch (error) {
     const code = error?.cause?.code ?? error?.code;
     return { status: 0, said: `${error?.name ?? 'Error'}${code ? ` ${code}` : ''}` };
@@ -400,7 +403,9 @@ function refused(what, r) {
   // 'read' is the list of comments, not Credda's comment, which may not exist yet.
   const lead = what === 'read' ? "The pull request's comments could not be read, so no comment was posted" : `The pull request comment was not ${what}`;
   if (r.status === 0) return `${lead}: the request to GitHub failed (${oneLine(r.said).slice(0, 80)}). This run is unaffected.`;
-  const why = r.status === 403 || r.status === 404
+  const why = r.limited
+    ? ' That is a rate limit on this token, not a missing permission. The next run tries again.'
+    : r.status === 403 || r.status === 404
     ? ' The workflow needs `pull-requests: write` in its permissions block.'
     : '';
   return `${lead}: GitHub answered ${r.status}.${why} This run is unaffected.`;
