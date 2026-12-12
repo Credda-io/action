@@ -447,9 +447,9 @@ describe('text in the comment', () => {
 /* ------------------------------- one identity ------------------------------- */
 
 /** A regular expression finding in the engine's own words, with its pattern, as workspace-findings.json has two. */
-const pattern = (line, source, ms = 1960) => ({
+const pattern = (line, source, ms = 1234) => ({
   ...regex(line),
-  sentence: `Error: This pattern's cost explodes with the length of its input. At 2000 characters it took ${ms}ms. The input is "/" repeated, then "!". Pattern: /${source}/`,
+  sentence: `Error: This pattern's cost explodes with the length of its input. At 2000 characters it took ${ms}ms. The input is "a" repeated, then "!". Pattern: /${source}/`,
 });
 /** A package finding in the words of engine v0.1.31's witness. */
 const polluted = (fn, via = '__proto__') => ({

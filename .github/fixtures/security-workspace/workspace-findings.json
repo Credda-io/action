@@ -707,82 +707,82 @@
       "package": "packages/frames"
     },
     {
-      "id": "packages/types/PATH_TRAVERSAL",
+      "id": "packages/kinds/PATH_TRAVERSAL",
       "language": "javascript",
       "class": "PATH_TRAVERSAL",
       "cwe": "CWE-22",
       "site": {
         "kind": "package",
-        "file": "packages/types/package.json"
+        "file": "packages/kinds/package.json"
       },
       "verdict": "ABSTAINED",
       "said": "Nothing measured: no exported store or path function read the in-base control, so nothing confined a path for this probe to escape. 0 class(es) and 0 function(s) were tried.",
-      "package": "packages/types"
+      "package": "packages/kinds"
     },
     {
-      "id": "packages/types/PROTOTYPE_POLLUTION",
+      "id": "packages/kinds/PROTOTYPE_POLLUTION",
       "language": "javascript",
       "class": "PROTOTYPE_POLLUTION",
       "cwe": "CWE-1321",
       "site": {
         "kind": "package",
-        "file": "packages/types/package.json"
+        "file": "packages/kinds/package.json"
       },
       "verdict": "ABSTAINED",
       "said": "Nothing measured: the entry point exports no callable function to probe.",
-      "package": "packages/types"
+      "package": "packages/kinds"
     },
     {
-      "id": "packages/types/ARCHIVE_TRAVERSAL",
+      "id": "packages/kinds/ARCHIVE_TRAVERSAL",
       "language": "javascript",
       "class": "ARCHIVE_TRAVERSAL",
       "cwe": "CWE-22",
       "site": {
         "kind": "package",
-        "file": "packages/types/package.json"
+        "file": "packages/kinds/package.json"
       },
       "verdict": "ABSTAINED",
       "said": "Nothing measured: the benign control entry never extracted, so nothing here drove an extractor. 3 exported function(s) and 4 call shape(s) were tried.",
-      "package": "packages/types"
+      "package": "packages/kinds"
     },
     {
-      "id": "packages/types/REDIRECT_CREDENTIAL_LEAK",
+      "id": "packages/kinds/REDIRECT_CREDENTIAL_LEAK",
       "language": "javascript",
       "class": "REDIRECT_CREDENTIAL_LEAK",
       "cwe": "CWE-200",
       "site": {
         "kind": "package",
-        "file": "packages/types/package.json"
+        "file": "packages/kinds/package.json"
       },
       "verdict": "ABSTAINED",
       "said": "Nothing measured: the redirect was never followed, so nothing here drove a client (30 calls accepted).",
-      "package": "packages/types"
+      "package": "packages/kinds"
     },
     {
-      "id": "packages/types/SIGNATURE_VERIFICATION_BYPASS",
+      "id": "packages/kinds/SIGNATURE_VERIFICATION_BYPASS",
       "language": "javascript",
       "class": "SIGNATURE_VERIFICATION_BYPASS",
       "cwe": "CWE-347",
       "site": {
         "kind": "package",
-        "file": "packages/types/package.json"
+        "file": "packages/kinds/package.json"
       },
       "verdict": "ABSTAINED",
       "said": "Nothing measured: no export behaved as a signature verifier (accepting a genuine token and rejecting one signed with a different key), so nothing here could be tested (0 candidates by name).",
-      "package": "packages/types"
+      "package": "packages/kinds"
     },
     {
-      "id": "packages/types/CERTIFICATE_CHAIN_BYPASS",
+      "id": "packages/kinds/CERTIFICATE_CHAIN_BYPASS",
       "language": "javascript",
       "class": "CERTIFICATE_CHAIN_BYPASS",
       "cwe": "CWE-295",
       "site": {
         "kind": "package",
-        "file": "packages/types/package.json"
+        "file": "packages/kinds/package.json"
       },
       "verdict": "ABSTAINED",
       "said": "Nothing measured: no certificate-chain verifier of a shape this probe can drive (pki.createCertificate, createCaStore, verifyCertificateChain and md.sha256).",
-      "package": "packages/types"
+      "package": "packages/kinds"
     },
     {
       "id": "tools/catalog/PATH_TRAVERSAL",
@@ -1185,17 +1185,17 @@
       "package": "tools/catalog"
     },
     {
-      "id": "tools/catalog/REGEX_BLOWUP@src/parts/marks.ts:20",
+      "id": "tools/catalog/REGEX_BLOWUP@readCatalog.mjs:120",
       "language": "javascript",
       "class": "REGEX_BLOWUP",
       "cwe": "CWE-1333",
       "site": {
         "kind": "source",
-        "file": "tools/catalog/src/parts/marks.ts",
-        "line": 20
+        "file": "tools/catalog/readCatalog.mjs",
+        "line": 120
       },
-      "verdict": "CLEAN",
-      "said": "No blow-up observed: every pumped input up to 4000 characters stayed fast.",
+      "verdict": "PROVEN",
+      "said": "/w/credda-regex-blowup-probe-23.cjs:42\n    throw new Error(\n    ^\n\nError: This pattern's cost explodes with the length of its input. At 2000 characters it took 1234ms and at 4000 it took 9876ms of CPU time, 8.0x for twice the input, which is worse than quadratic. The input is \"a\" repeated, then \"!\". Pattern: /(a+)+\\/a\\.b$/\n    at Object.<anonymous> (/w/credda-regex-blowup-probe-23.cjs:42:11)",
       "package": "tools/catalog"
     },
     {
@@ -1437,17 +1437,17 @@
       "package": "tools/catalog"
     },
     {
-      "id": "tools/catalog/REGEX_BLOWUP@readCatalog.mjs:120",
+      "id": "tools/catalog/REGEX_BLOWUP@src/text/steps.ts:4",
       "language": "javascript",
       "class": "REGEX_BLOWUP",
       "cwe": "CWE-1333",
       "site": {
         "kind": "source",
-        "file": "tools/catalog/readCatalog.mjs",
-        "line": 120
+        "file": "tools/catalog/src/text/steps.ts",
+        "line": 4
       },
-      "verdict": "PROVEN",
-      "said": "/w/credda-regex-blowup-probe-41.cjs:42\n    throw new Error(\n    ^\n\nError: This pattern's cost explodes with the length of its input. At 2000 characters it took 1234ms and at 4000 it took 9876ms of CPU time, 8.0x for twice the input, which is worse than quadratic. The input is \"a\" repeated, then \"!\". Pattern: /(a+)+\\/a\\.b$/\n    at Object.<anonymous> (/w/credda-regex-blowup-probe-41.cjs:42:11)",
+      "verdict": "CLEAN",
+      "said": "No blow-up observed: every pumped input up to 4000 characters stayed fast.",
       "package": "tools/catalog"
     },
     {
@@ -1753,17 +1753,17 @@
       "package": "tools/guide"
     },
     {
-      "id": "tools/guide/REGEX_BLOWUP@lib/labels.ts:15",
+      "id": "tools/guide/REGEX_BLOWUP@src/Tour/Tour.tsx:88",
       "language": "javascript",
       "class": "REGEX_BLOWUP",
       "cwe": "CWE-1333",
       "site": {
         "kind": "source",
-        "file": "tools/guide/lib/labels.ts",
-        "line": 15
+        "file": "tools/guide/src/Tour/Tour.tsx",
+        "line": 88
       },
-      "verdict": "CLEAN",
-      "said": "No blow-up observed: every pumped input up to 4000 characters stayed fast.",
+      "verdict": "PROVEN",
+      "said": "/w/credda-regex-blowup-probe-9.cjs:42\n    throw new Error(\n    ^\n\nError: This pattern's cost explodes with the length of its input. At 2000 characters it took 1500ms and at 4000 it took 11400ms of CPU time, 7.6x for twice the input, which is worse than quadratic. The input is \"b\" repeated, then \"!\". Pattern: /^(\\w+\\s?)*$/\n    at Object.<anonymous> (/w/credda-regex-blowup-probe-9.cjs:42:11)",
       "package": "tools/guide"
     },
     {
@@ -1851,17 +1851,17 @@
       "package": "tools/guide"
     },
     {
-      "id": "tools/guide/REGEX_BLOWUP@src/Tour/Tour.tsx:88",
+      "id": "tools/guide/REGEX_BLOWUP@src/steps.ts:16",
       "language": "javascript",
       "class": "REGEX_BLOWUP",
       "cwe": "CWE-1333",
       "site": {
         "kind": "source",
-        "file": "tools/guide/src/Tour/Tour.tsx",
-        "line": 88
+        "file": "tools/guide/src/steps.ts",
+        "line": 16
       },
-      "verdict": "PROVEN",
-      "said": "/w/credda-regex-blowup-probe-16.cjs:42\n    throw new Error(\n    ^\n\nError: This pattern's cost explodes with the length of its input. At 2000 characters it took 1500ms and at 4000 it took 11400ms of CPU time, 7.6x for twice the input, which is worse than quadratic. The input is \"b\" repeated, then \"!\". Pattern: /^(\\w+\\s?)*$/\n    at Object.<anonymous> (/w/credda-regex-blowup-probe-16.cjs:42:11)",
+      "verdict": "CLEAN",
+      "said": "No blow-up observed: every pumped input up to 4000 characters stayed fast.",
       "package": "tools/guide"
     },
     {
@@ -7874,7 +7874,7 @@
       },
       "sentence": "Error: This pattern's cost explodes with the length of its input. At 2000 characters it took 1234ms and at 4000 it took 9876ms of CPU time, 8.0x for twice the input, which is worse than quadratic. The input is \"a\" repeated, then \"!\". Pattern: /(a+)+\\/a\\.b$/",
       "program": "[the exploit program, removed from this fixture]",
-      "programFile": "credda-regex-blowup-probe-41.cjs",
+      "programFile": "credda-regex-blowup-probe-23.cjs",
       "package": "tools/catalog"
     },
     {
@@ -7889,7 +7889,7 @@
       },
       "sentence": "Error: This pattern's cost explodes with the length of its input. At 2000 characters it took 1500ms and at 4000 it took 11400ms of CPU time, 7.6x for twice the input, which is worse than quadratic. The input is \"b\" repeated, then \"!\". Pattern: /^(\\w+\\s?)*$/",
       "program": "[the exploit program, removed from this fixture]",
-      "programFile": "credda-regex-blowup-probe-16.cjs",
+      "programFile": "credda-regex-blowup-probe-9.cjs",
       "package": "tools/guide"
     }
   ],
@@ -8059,7 +8059,7 @@
     {
       "language": "javascript",
       "reason": "Nothing measured: no exported store or path function read the in-base control, so nothing confined a path for this probe to escape. 0 class(es) and 0 function(s) were tried.",
-      "package": "packages/types"
+      "package": "packages/kinds"
     },
     {
       "language": "javascript",
@@ -8096,7 +8096,7 @@
       "packages/gallery",
       "packages/labels",
       "packages/frames",
-      "packages/types",
+      "packages/kinds",
       "packages/stamps",
       "tools/signs",
       "packages/workshop"
@@ -8142,7 +8142,7 @@
       "linked": [
         "packages/frames",
         "packages/labels",
-        "packages/types"
+        "packages/kinds"
       ],
       "summary": {
         "attempted": 26,
@@ -8189,7 +8189,7 @@
       "exercised": false,
       "installed": true,
       "linked": [
-        "packages/types"
+        "packages/kinds"
       ],
       "summary": {
         "attempted": 6,
@@ -8237,7 +8237,7 @@
       "installed": true,
       "linked": [
         "packages/labels",
-        "packages/types"
+        "packages/kinds"
       ],
       "summary": {
         "attempted": 18,
@@ -8275,8 +8275,8 @@
       }
     },
     {
-      "path": "packages/types",
-      "name": "@example-museum/types",
+      "path": "packages/kinds",
+      "name": "@example-museum/kinds",
       "scope": "full",
       "languages": [
         "javascript"
@@ -8395,7 +8395,7 @@
         "packages/gallery",
         "packages/labels",
         "packages/stamps",
-        "packages/types"
+        "packages/kinds"
       ],
       "summary": {
         "attempted": 47,
@@ -8510,7 +8510,7 @@
       "installed": true,
       "linked": [
         "packages/gallery",
-        "packages/types"
+        "packages/kinds"
       ],
       "summary": {
         "attempted": 36,
@@ -8665,7 +8665,7 @@
       "installed": true,
       "linked": [
         "packages/gallery",
-        "packages/types"
+        "packages/kinds"
       ],
       "summary": {
         "attempted": 6,
