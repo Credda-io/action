@@ -368,7 +368,8 @@ describe('a run that cannot start says what to change', () => {
     const refusal = (licenseKey) => download({ endpoint: 'https://example.test', version: 'v0.1.31', licenseKey, token: 't', fetchImpl }).then(() => assert.fail('served'), (e) => e.message);
     const none = await refusal('');
     assert.equal(none.split('\n')[0], `Achilles could not start: ${message}`);
-    assert.ok(none.includes('license: ${{ secrets.CREDDA_LICENSE }}') && none.includes('https://example.test/plans'), none);
+    assert.ok(none.includes('license: ${{ secrets.CREDDA_LICENSE }}'), none);
+    assert.match(none, /^No licence yet\? Ask here: https:\/\/example\.test\/plans$/m);
     const refused = await refusal('some-key-value');
     assert.match(refused, /A licence did reach this job/);
     assert.doesNotMatch(refused, /some-key-value|secrets\.CREDDA_LICENSE/);
