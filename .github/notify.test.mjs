@@ -63,6 +63,14 @@ describe('decideNotification', () => {
     assert.match(decision.reason, /established nothing and stated no finding/);
   });
 
+  it('notifies on a proven finding, which security mode counts in an output of its own', () => {
+    const none = { url: 'https://example.test/hook', statedFindings: 0, established: false };
+    assert.equal(decideNotification({ ...none, provenFindings: 1 }).notify, true);
+    assert.equal(decideNotification({ ...none, provenFindings: 0 }).notify, false);
+    assert.match(notificationSentence({ ...facts, investigationId: '', outcome: '', provenFindings: 1 }), /^Achilles v0\.1\.1 proved 1 finding in acme\/widgets: https:/);
+    assert.equal(notificationBody({ ...facts, provenFindings: 2 }).provenFindings, 2);
+  });
+
   it('notifies on a stated finding or an established result', () => {
     assert.equal(
       decideNotification({ url: 'https://example.test/hook', statedFindings: 1, established: false }).notify,

@@ -1066,6 +1066,8 @@ runs:
         CREDDA_OUTCOME: ${{ steps.credda.outputs.outcome }}
         CREDDA_STATED_FINDINGS: ${{ steps.credda.outputs.stated-findings }}
         CREDDA_ESTABLISHED: ${{ steps.credda.outputs.established }}
+        CREDDA_MODE: ${{ inputs.mode }}
+        CREDDA_SECURITY_FINDINGS: ${{ steps.credda.outputs.security-findings }}
       run: node "$GITHUB_ACTION_PATH/notify.mjs"
 
     # Slack, Linear and Jira. Each step runs only when its own inputs are set, so a

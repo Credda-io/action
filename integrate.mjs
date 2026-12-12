@@ -55,7 +55,7 @@ const say = (line) => {
   const summary = get('GITHUB_STEP_SUMMARY');
   if (summary === '') return;
   try {
-    appendFileSync(summary, `**Credda to ${names[destination] ?? 'an unknown destination'}:** ${clean}\n\n`, 'utf8');
+    appendFileSync(summary, `**Achilles to ${names[destination] ?? 'an unknown destination'}:** ${clean}\n\n`, 'utf8');
   } catch {
     // The log line above is the record; a summary that cannot be written is not a failure.
   }
