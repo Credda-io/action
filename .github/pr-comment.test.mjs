@@ -16,7 +16,8 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { commentBody, MARKER, prCommentPlan, readHidden, securityFingerprint, syncSecurityComment } from '../pr-comment.mjs';
+import { findingFacts, findingIdentity, legacyCommentFingerprint } from '../finding-identity.mjs';
+import { commentBody as writeComment, MARKER, prCommentPlan, readHidden, syncSecurityComment } from '../pr-comment.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const roots = [];
@@ -26,6 +27,10 @@ after(() => {
 
 const RUN = 'https://github.com/acme/widgets/actions/runs/7';
 const SHA = 'a'.repeat(40);
+const REPO = 'acme/widgets';
+const commentBody = (args) => writeComment({ repository: REPO, ...args });
+const securityFingerprint = (finding, result) => findingIdentity(REPO, findingFacts(finding, result));
+const fixture = (path) => JSON.parse(readFileSync(new URL(`./fixtures/${path}`, import.meta.url), 'utf8'));
 
 /** A source finding, as engine v0.1.17 and later write one. */
 const regex = (line) => ({
@@ -82,10 +87,10 @@ function fakeGitHub({ comments = [], status = {}, viewer = null } = {}) {
 const sync = (gh, result, extra = {}) =>
   syncSecurityComment({ fetch: gh.fetch, apiUrl: 'https://api.github.test', token: 'ghs_secret_token', repository: 'acme/widgets', number: 12, result, runUrl: RUN, headSha: SHA, ...extra });
 
-describe('securityFingerprint', () => {
+describe('the fingerprint in the comment', () => {
   it('is the same when the finding moves to another line', () => {
     assert.equal(securityFingerprint(regex(10), report([])), securityFingerprint(regex(212), report([])));
-    assert.match(securityFingerprint(regex(10), report([])), /^csec-[0-9a-f]{16}$/);
+    assert.match(securityFingerprint(regex(10), report([])), /^creddafp[0-9a-f]{20}$/);
   });
   it('differs by class, file and function', () => {
     const base = securityFingerprint(regex(10), report([]));
@@ -173,7 +178,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     await sync(gh, report([fuzzed]));
     const body = gh.comments[0].body;
     assert.match(body, /1 proven finding\n/);
-    assert.match(body, /No longer proven on this run:\n\n- \*\*REGEX_BLOWUP\*\* \(`csec-[0-9a-f]{16}`\) was proven on commit `aaaaaaa`\./);
+    assert.match(body, /No longer proven on this run:\n\n- \*\*REGEX_BLOWUP\*\* \(`creddafp[0-9a-f]{20}`\) was proven on commit `aaaaaaa`\./);
   });
 
   it('a finding that stopped proving on a partly exercised run says it may not have been tested', async () => {
@@ -248,7 +253,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
   });
 
   it('reads a comment an earlier version wrote, which names no class or commit', () => {
-    const fp = securityFingerprint(regex(10), {});
+    const fp = legacyCommentFingerprint(regex(10), {});
     const old = `${MARKER}\n<!-- credda:proven ${fp} -->\n<!-- credda:gone -->\n`;
     const after = commentBody({ result: report([]), earlier: old, runUrl: RUN, headSha: SHA });
     assert.ok(after.includes(`- \`${fp}\` was proven on an earlier commit.`));
@@ -303,6 +308,177 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     const body = commentBody({ result: report([hostile]), earlier: null, runUrl: RUN, headSha: SHA });
     assert.deepEqual(readHidden(body), { proven: [securityFingerprint(hostile, {})], gone: [] });
     assert.doesNotMatch(body, /\]\(https:\/\/evil/);
+  });
+});
+
+/* ------------------------------- one identity ------------------------------- */
+
+/** A regular expression finding in the engine's own words, with its pattern, as material-ui.json has two. */
+const pattern = (line, source, ms = 1960) => ({
+  ...regex(line),
+  sentence: `Error: This pattern's cost explodes with the length of its input. At 2000 characters it took ${ms}ms. The input is "/" repeated, then "!". Pattern: /${source}/`,
+});
+/** A package finding in the words of engine v0.1.31's witness. */
+const polluted = (fn, via = '__proto__') => ({
+  id: 'PROTOTYPE_POLLUTION',
+  language: 'javascript',
+  class: 'PROTOTYPE_POLLUTION',
+  cwe: 'CWE-1321',
+  site: { kind: 'package', file: 'package.json' },
+  sentence: `Calling \`${fn}\` once with an input through \`${via}\` leaves a property on Object.prototype under a key only that input named; the same call through an ordinary key did not, and loading the package alone did not. Witnessed in two fresh processes, each with its own key. First: ${fn} fn(payload).`,
+});
+const injected = (arg) => ({
+  ...polluted('run'),
+  id: 'INJECTION_TO_EXECUTION',
+  class: 'INJECTION_TO_EXECUTION',
+  sentence: `An injection REACHED EXECUTION: calling \`run\` once with a payload in ${arg} form 2 created a file only that payload named, in a directory the package could not list; the same value passed as plain data created nothing.`,
+});
+const first = (findings, earlier = null, sha = SHA) => commentBody({ result: report(findings), earlier, runUrl: RUN, headSha: sha });
+
+describe('one identity: what changes it and what does not', () => {
+  const id = (f) => securityFingerprint(f, report([]));
+
+  it('survives a moved line and new timings, on the two findings of a real report', () => {
+    const r = fixture('security-workspace/material-ui.json');
+    const later = structuredClone(r);
+    for (const f of later.findings) {
+      f.id = f.id.replace(/:\d+$/, ':999');
+      f.site.line = 999;
+      f.sentence = f.sentence.replace(/\d+ms/g, '77ms');
+    }
+    const ids = (x) => x.findings.map((f) => securityFingerprint(f, x));
+    assert.deepEqual(ids(later), ids(r));
+    assert.equal(new Set(ids(r)).size, 2);
+  });
+
+  it('two patterns in one file are two flaws, and neither hides the other', () => {
+    const both = first([pattern(10, '(a+)+b'), pattern(40, '(c+)+d')]);
+    assert.equal(readHidden(both).proven.length, 2);
+    assert.doesNotMatch(both, /findings here/);
+  });
+
+  it('two flaws of one function are two when the engine states another way in', () => {
+    assert.notEqual(id(polluted('merge')), id(polluted('merge', 'constructor.prototype')));
+    assert.notEqual(id(injected('argument #0, command')), id(injected('argument #1, command')));
+    assert.notEqual(id(injected('argument #0, command')), id(injected('argument #0, code')));
+    const traversal = (form) => ({ ...polluted('Store'), id: 'PATH_TRAVERSAL', class: 'PATH_TRAVERSAL', sentence: `A library write call reached a file OUTSIDE its base: the store \`Store\`, made with new C(base), a write through ${form}, wrote a file named with a value only that call carried outside the directory it was made with` });
+    assert.equal(new Set(['the dotdot form', 'the null-byte form', 'every traversing form'].map((f) => id(traversal(f)))).size, 3);
+    // How the call was made can change without the flaw changing, so it is not in the identity.
+    assert.equal(id(polluted('merge')), id({ ...polluted('merge'), sentence: polluted('merge').sentence.replace('fn(payload)', 'fn({}, payload)') }));
+    assert.equal(id(injected('argument #0, command')), id({ ...injected('argument #0, command'), sentence: injected('argument #0, command').sentence.replace('form 2', 'form 5') }));
+  });
+
+  it('reads the export from each real report that names one', () => {
+    const facts = (path, i = 0) => {
+      const r = fixture(path);
+      return findingFacts(r.findings[i], r);
+    };
+    assert.deepEqual(facts('finding-identity/flat.json'), { class: 'PROTOTYPE_POLLUTION', language: 'js', package: '', place: '', name: 'unflatten', way: '__proto__', pattern: '' });
+    assert.deepEqual([facts('finding-identity/minimist.json').name, facts('finding-identity/minimist.json').way], ['<default>', 'constructor.prototype']);
+    assert.deepEqual([facts('security-reach/ts-xss.json').name, facts('security-reach/ts-xss.json').way], ['renderSearchPage', 'argument #0']);
+    const regexes = facts('security-workspace/material-ui.json');
+    assert.deepEqual([regexes.package, regexes.place, regexes.pattern], ['packages-internal/markdown', 'file packages-internal/markdown/prepareMarkdown.mjs', '/(.*)\\/(.*)\\.md/']);
+  });
+
+  it('cannot name an export for archive traversal, so it claims none', () => {
+    const r = fixture('finding-identity/adm-zip.json');
+    assert.deepEqual(findingFacts(r.findings[0], r), { class: 'ARCHIVE_TRAVERSAL', language: 'js', package: '', place: '', name: '', way: '', pattern: '' });
+    // "First:" in an older archive sentence is a file the exploit wrote, with a new name on each run. It is not an export.
+    const old = (file) => ({ ...r.findings[0], sentence: `Extracting an archive into a directory wrote 2 file(s) OUTSIDE it. First: ../${file}, relative to the target.` });
+    assert.equal(id(old('a1b2')), id(old('c3d4')));
+  });
+
+  it('a fuzz proof and a probe proof on one export are one finding, as the engine folds them', () => {
+    const r = fixture('security-reach/flat-vulnerable.json');
+    const [probe, fuzz, memory] = r.findings.map((f) => securityFingerprint(f, r));
+    assert.equal(probe, fuzz);
+    assert.notEqual(probe, memory);
+    // The same probe proof, with the fuzz proof folded in on one run and not on the next.
+    assert.equal(id({ ...polluted('merge'), alsoFuzz: { function: 'merge', root: 'index.js:walk' } }), id(polluted('merge')));
+  });
+
+  it('the place is the subpath entry when the engine probed one, and not how a finding was found', () => {
+    const at = (entry) => id({ ...polluted('<default>'), id: `PROTOTYPE_POLLUTION@${entry}` });
+    assert.equal(new Set([id(polluted('<default>')), at('set'), at('utils/set-deep')]).size, 3);
+    assert.equal(at('py'), id(polluted('<default>')));
+  });
+
+  it('the root of a workspace keeps the identity it has as a report of one package', () => {
+    const ws = { ...report([]), workspaceScan: { total: 2, exercised: 2 }, packages: [{ path: '.' }, { path: 'packages/a' }] };
+    assert.equal(securityFingerprint(polluted('merge'), ws), id(polluted('merge')));
+  });
+
+  it('text from the repository cannot move from one part into another', () => {
+    const r = (file, sentence) => ({ ...regex(1), site: { kind: 'source', file, line: 1 }, sentence });
+    assert.notEqual(id(r('a.js\n', 'x')), id(r('a.js', '\nx')));
+  });
+
+  it('the order of the findings and the loss of one change no identity', () => {
+    const all = [pattern(10, '(a+)+b'), regex(20), regex(60), polluted('merge'), fuzzed];
+    const ids = (findings) => readHidden(first(findings)).proven;
+    const whole = ids(all);
+    assert.equal(whole.length, 4, 'the two findings with no pattern share one');
+    assert.deepEqual(ids([...all].reverse()).sort(), [...whole].sort());
+    for (let i = 0; i < all.length; i += 1) {
+      const left = ids(all.filter((_, j) => j !== i));
+      assert.ok(left.every((fp) => whole.includes(fp)), `without finding ${i}, the others keep theirs`);
+      assert.equal(left.length, i === 1 || i === 2 ? 4 : 3);
+    }
+  });
+});
+
+describe('findings the report does not tell apart', () => {
+  it('are counted and each place is shown', () => {
+    const body = first([regex(10), regex(40)]);
+    assert.equal(readHidden(body).proven.length, 1);
+    assert.match(body, /### Achilles security: 2 proven findings/);
+    assert.match(body, /\*\*2 findings here\.\*\* The report does not tell them apart, so they share one fingerprint\./);
+    assert.match(body, /\n {2}- at `src\/parse\.js:10`: /);
+    assert.match(body, /\n {2}- at `src\/parse\.js:40`: /);
+  });
+
+  it('are still counted when there are more than the comment places', () => {
+    const body = first(Array.from({ length: 13 }, (_, i) => regex(i + 1)));
+    assert.match(body, /\*\*13 findings here\.\*\*/);
+    assert.match(body, /\n {2}- and 3 more, on the job summary\./);
+  });
+
+  it('keep the same identity when one of them goes', () => {
+    assert.deepEqual(readHidden(first([regex(40)])).proven, readHidden(first([regex(10), regex(40)])).proven);
+  });
+});
+
+describe('a comment written before finding-identity.mjs', () => {
+  const { filed } = fixture('finding-identity/filed-before.json');
+  const reports = { 'material-ui': 'security-workspace/material-ui.json', flat: 'finding-identity/flat.json', minimist: 'finding-identity/minimist.json', 'adm-zip': 'finding-identity/adm-zip.json' };
+
+  for (const [name, path] of Object.entries(reports)) {
+    it(`${name}: the next run edits it and calls nothing gone`, async () => {
+      const result = fixture(path);
+      for (const f of result.findings) if (f.site.kind === 'source') f.site.line += 12;
+      assert.match(filed[name].comment, /csec-[0-9a-f]{16}/);
+      const gh = fakeGitHub({ comments: [{ id: 5, body: filed[name].comment, user: { login: 'github-actions[bot]', type: 'Bot' } }] });
+      const r = await sync(gh, result);
+      assert.equal(r.action, 'updated', r.line);
+      assert.equal(gh.comments.length, 1);
+      const hidden = readHidden(gh.comments[0].body);
+      assert.deepEqual(hidden.proven, result.findings.map((f) => securityFingerprint(f, result)));
+      assert.deepEqual(hidden.gone, []);
+      assert.doesNotMatch(gh.comments[0].body, /No longer proven|csec-/);
+    });
+  }
+
+  it('a finding that is gone keeps the value the old comment gave it', () => {
+    const body = commentBody({ result: report([]), earlier: filed.flat.comment, runUrl: RUN, headSha: 'b'.repeat(40) });
+    const [old] = readHidden(filed.flat.comment).proven;
+    assert.deepEqual(readHidden(body).gone, [old]);
+    assert.match(body, new RegExp(`\\*\\*PROTOTYPE_POLLUTION\\*\\* \\(\`${old}\`\\) was proven on commit \`aaaaaaa\``));
+  });
+
+  it('another export with the same old value is a new finding, and the old one is said to be gone', () => {
+    const body = commentBody({ result: report([polluted('merge')]), earlier: filed.flat.comment, runUrl: RUN, headSha: 'b'.repeat(40) });
+    assert.deepEqual(readHidden(body).gone, readHidden(filed.flat.comment).proven);
+    assert.match(body, /No longer proven on this run:/);
   });
 });
 

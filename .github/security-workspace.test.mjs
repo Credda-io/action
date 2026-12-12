@@ -22,6 +22,7 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { claimsSection, findingIntro, findingPackage, limitedReach, nextSteps, partialReach, reachRecord, reachSection, reachWarning, summaryLead, workspaceReach } from '../findings.mjs';
+import { legacyIssueFingerprint } from '../finding-identity.mjs';
 import { deliverJira, deliverLinear, fingerprint, jiraDescription, linearDescription, readFindings, slackMessage } from '../integrations.mjs';
 import { fixesSummary } from '../security-fix.mjs';
 
@@ -300,13 +301,13 @@ describe('a report of one package', () => {
     assert.equal(unsupported[2], '- Not tested: nothing was scanned, because there is no package\\.json.');
   });
 
-  it('a finding of one package has no package label, and its fingerprint is the one it always had', () => {
+  it('a finding of one package has no package label, and the value older issues carry for it is still the one they were given', () => {
     const file = writeJson(single('security-reach/flat-vulnerable.json'));
     const { proven, workspace: ws } = readFindings(file);
     assert.equal(ws, null);
     assert.deepEqual(proven.map((f) => f.package), ['', '', '']);
-    // Recorded at df7d377 for repository acme/widgets.
-    assert.deepEqual(proven.map((f) => fingerprint('acme/widgets', f)), ['creddafp1ea981c65e6c58c39647', 'creddafp09647f6c7a6c426ae1bb', 'creddafpccc2f151c7aa1583556b']);
+    // Recorded at df7d377 for repository acme/widgets. finding-identity.mjs looks for an issue by these before it files one.
+    assert.deepEqual(proven.map((f) => legacyIssueFingerprint('acme/widgets', f.language, f.id)), ['creddafp1ea981c65e6c58c39647', 'creddafp09647f6c7a6c426ae1bb', 'creddafpccc2f151c7aa1583556b']);
     assert.ok(!linearDescription(proven[0], null, 'fp').includes('Package:'));
   });
 });
@@ -321,7 +322,7 @@ describe('findings by package', () => {
     assert.equal(findingPackage({ id: 'packages/a/X' }, single('security-reach/flat-clean.json')), '');
   });
 
-  it('two packages with the same finding get two fingerprints, and the root keeps the unprefixed one', () => {
+  it('two packages with the same finding get two fingerprints, and the root keys as a scan of the root alone does', () => {
     const r = workspace('material-ui');
     const base = r.findings[0];
     r.findings = [
@@ -332,7 +333,9 @@ describe('findings by package', () => {
     const { proven } = readFindings(writeJson(r));
     const fps = proven.map((f) => fingerprint('acme/widgets', f));
     assert.equal(new Set(fps).size, 3);
-    assert.equal(fps[2], fingerprint('acme/widgets', { language: 'js', id: 'REGEX_BLOWUP@src/a.js:1' }), 'the root finding keys as a scan of the root alone does');
+    const { workspaceScan, packages, ...alone } = { ...r, findings: [r.findings[2]] };
+    assert.ok(workspaceScan && packages);
+    assert.equal(fps[2], fingerprint('acme/widgets', readFindings(writeJson(alone)).proven[0]));
     assert.deepEqual(proven.map((f) => f.package), ['packages/mui-lab', 'packages/mui-utils', '.']);
   });
 

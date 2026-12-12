@@ -21,8 +21,7 @@
 // Everything here is a function of values plus a `fetch` handed in, so
 // .github/pr-comment.test.mjs runs it against a fake GitHub API.
 
-import { createHash } from 'node:crypto';
-
+import { aboutAnother, findingFacts, groupByIdentity, IDENTITY, legacyCommentFingerprint, sharedText } from './finding-identity.mjs';
 import { codeSpan, findingPackage, nothingProvenText, oneLine, packageWords, partialReach, plain, reachWarning, securityClaims, siteText } from './findings.mjs';
 
 /** The hidden first line that names Credda's comment. */
@@ -35,24 +34,8 @@ const MAX_PAGES = 10;
 export const MAX_LISTED = 20;
 /** The most fingerprints the hidden lines carry. */
 const MAX_REMEMBERED = 50;
-
-const FINGERPRINT = /^csec-[0-9a-f]{16}$/;
-
-/**
- * A finding's fingerprint: one token from its class, its package, its file and
- * its function. Not its line number, so a finding that moves down a file when
- * code is added above it keeps its fingerprint. Two findings of one class in
- * one file and function share one.
- */
-export function securityFingerprint(finding, result) {
-  const parts = [
-    String(finding?.class ?? ''),
-    findingPackage(finding, result),
-    String(finding?.site?.file ?? ''),
-    typeof finding?.fuzz?.function === 'string' ? finding.fuzz.function : '',
-  ];
-  return `csec-${createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16)}`;
-}
+/** How many findings that share one fingerprint are placed one by one. The rest are counted. */
+const MAX_HERE = 10;
 
 /**
  * Whether to act on this event, before any request is made.
@@ -79,26 +62,19 @@ export function prCommentPlan({ enabled, eventName, event }) {
 }
 
 /**
- * The proven findings, one entry per fingerprint, in the engine's order.
- * `count` is how many proven findings share the fingerprint.
+ * The proven findings, one entry per fingerprint (finding-identity.mjs), in the
+ * engine's order. An entry with more than one finding is one the report does not
+ * tell apart, and the comment says how many there are.
  */
-export function provenEntries(result) {
-  const findings = Array.isArray(result?.findings) ? result.findings : [];
-  const byFp = new Map();
-  for (const f of findings) {
-    const fp = securityFingerprint(f, result);
-    const seen = byFp.get(fp);
-    if (seen) seen.count += 1;
-    else byFp.set(fp, { fingerprint: fp, finding: f, count: 1 });
-  }
-  return [...byFp.values()];
+export function provenEntries(result, repository) {
+  return groupByIdentity(repository, Array.isArray(result?.findings) ? result.findings : [], (f) => findingFacts(f, result));
 }
 
 /** The fingerprints in a comment's hidden lines: `proven` this comment listed and `gone` it said no longer prove. */
 export function readHidden(body) {
   const read = (name) => {
     const m = String(body ?? '').match(new RegExp(`^<!-- credda:${name}((?: [a-z0-9-]+)*) -->$`, 'm'));
-    return m ? m[1].trim().split(' ').filter((t) => FINGERPRINT.test(t)) : [];
+    return m ? m[1].trim().split(' ').filter((t) => IDENTITY.test(t)) : [];
   };
   return { proven: read('proven'), gone: read('gone') };
 }
@@ -106,7 +82,9 @@ export function readHidden(body) {
 /** What an earlier comment remembered of each fingerprint: its class, and the last head commit it was proven on ('' when unknown). */
 export function readWas(body) {
   const was = new Map();
-  for (const m of String(body ?? '').matchAll(/^<!-- credda:was (csec-[0-9a-f]{16}) ([A-Z][A-Z0-9_]{0,63})(?: ([0-9a-f]{40}))? -->$/gm)) was.set(m[1], { cls: m[2], sha: m[3] ?? '' });
+  for (const m of String(body ?? '').matchAll(/^<!-- credda:was ([a-z0-9-]+) ([A-Z][A-Z0-9_]{0,63})(?: ([0-9a-f]{40}))? -->$/gm)) {
+    if (IDENTITY.test(m[1])) was.set(m[1], { cls: m[2], sha: m[3] ?? '' });
+  }
   return was;
 }
 
@@ -127,15 +105,31 @@ function goneLine(fp, was, result, headSha) {
 const hiddenLine = (name, fps) => `<!-- credda:${name}${fps.slice(0, MAX_REMEMBERED).map((f) => ` ${f}`).join('')} -->`;
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** One finding as a list item. Text from the scanned repository is a code span or escaped. */
-function entryLines({ fingerprint, finding, count }, result) {
-  const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(finding.class)) ? finding.class : 'UNNAMED_CLASS';
-  const cwe = /^CWE-[0-9]{1,5}$/.test(String(finding.cwe)) ? ` (${finding.cwe})` : '';
+/** Where a finding is, in code spans: its site and the function a fuzz proof called. */
+function placeText(finding) {
   const site = siteText(finding.site, (s) => codeSpan(oneLine(s).slice(0, 200)));
   const fn = typeof finding.fuzz?.function === 'string' && finding.fuzz.function !== '' ? ` through ${codeSpan(oneLine(finding.fuzz.function).slice(0, 120))}` : '';
+  return `${site}${fn}`.trim();
+}
+
+/** The engine's sentence, escaped. */
+const sentenceText = (finding, max) => plain(String(finding.sentence).replace(/^Error: /, ''), max);
+
+/** One entry as a list item. Text from the scanned repository is a code span or escaped. */
+function entryLines({ fingerprint, findings }, result) {
+  const finding = findings[0];
+  const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(finding.class)) ? finding.class : 'UNNAMED_CLASS';
+  const cwe = /^CWE-[0-9]{1,5}$/.test(String(finding.cwe)) ? ` (${finding.cwe})` : '';
+  const place = placeText(finding);
   const pkg = packageWords(oneLine(findingPackage(finding, result)).slice(0, 200), codeSpan);
-  const lines = [`- **${cls}**${cwe}${site ? ` ${site}` : ''}${fn}${pkg ? ` ${pkg}` : ''}`, `  Fingerprint \`${fingerprint}\`${count > 1 ? `, shared by ${count} proven findings` : ''}.`];
-  if (finding.sentence) lines.push(`  ${plain(String(finding.sentence).replace(/^Error: /, ''), 500)}`);
+  const lines = [`- **${cls}**${cwe}${place ? ` ${place}` : ''}${pkg ? ` ${pkg}` : ''}`, `  Fingerprint \`${fingerprint}\`.`];
+  if (findings.length === 1) {
+    if (finding.sentence) lines.push(`  ${sentenceText(finding, 500)}`);
+    return lines;
+  }
+  lines.push(`  **${sharedText(findings.length).replace('.', '.**')}`);
+  for (const f of findings.slice(0, MAX_HERE)) lines.push(`  - ${[placeText(f), f.sentence ? sentenceText(f, 300) : ''].filter((s) => s !== '').join(': ') || 'no place stated'}`);
+  if (findings.length > MAX_HERE) lines.push(`  - and ${findings.length - MAX_HERE} more, on the job summary.`);
   return lines;
 }
 
@@ -143,16 +137,25 @@ function entryLines({ fingerprint, finding, count }, result) {
  * The comment body, or null when there is nothing to say: no proven finding
  * and no earlier comment. `earlier` is the earlier comment's body, or null.
  */
-export function commentBody({ result, earlier, runUrl, headSha }) {
-  const entries = provenEntries(result);
+export function commentBody({ result, earlier, runUrl, headSha, repository = '' }) {
+  const entries = provenEntries(result, repository);
   const now = entries.map((e) => e.fingerprint);
   if (entries.length === 0 && earlier === null) return null;
   const before = earlier === null ? { proven: [], gone: [] } : readHidden(earlier);
-  const gone = [...new Set([...before.proven, ...before.gone])].filter((f) => !now.includes(f));
+  // A comment written before finding-identity.mjs carries older values. One that a finding of this run had then is
+  // that finding, listed above under its new value, so it is not gone, unless the old comment named another export or
+  // pattern beside it. Any other value is remembered as it was written.
+  const saidOf = (fp) => String(earlier ?? '').split(`\`${fp}\``)[1]?.split('\n\n')[0];
+  const listed = new Set(now);
+  for (const f of entries.flatMap((e) => e.findings)) {
+    const old = legacyCommentFingerprint(f, result);
+    if (!aboutAnother(saidOf(old), findingFacts(f, result))) listed.add(old);
+  }
+  const gone = [...new Set([...before.proven, ...before.gone])].filter((f) => !listed.has(f));
   const commit = headSha ? ` The pull request's head was \`${headSha.slice(0, 7)}\` when this run started.` : '';
   const where = `The full report is on the job summary of [this run](${runUrl}).`;
   const was = earlier === null ? new Map() : readWas(earlier);
-  for (const e of entries) was.set(e.fingerprint, { cls: String(e.finding.class), sha: headSha ?? '' });
+  for (const e of entries) was.set(e.fingerprint, { cls: String(e.findings[0].class), sha: headSha ?? '' });
   const remembered = [...now, ...gone].slice(0, MAX_REMEMBERED).flatMap((fp) => {
     const w = was.get(fp);
     return w && /^[A-Z][A-Z0-9_]{0,63}$/.test(w.cls) ? [`<!-- credda:was ${fp} ${w.cls}${w.sha ? ` ${w.sha}` : ''} -->`] : [];
@@ -168,7 +171,7 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
     for (const e of entries.slice(0, MAX_LISTED)) lines.push(...entryLines(e, result), '');
     if (entries.length > MAX_LISTED) {
       // The job summary lists findings, not these fingerprints, so the rest are counted as findings.
-      const rest = entries.slice(MAX_LISTED).reduce((n, e) => n + e.count, 0);
+      const rest = entries.slice(MAX_LISTED).reduce((n, e) => n + e.findings.length, 0);
       lines.push(`${plural(rest, 'more proven finding')} ${rest === 1 ? 'is' : 'are'} not listed here. The job summary lists every proven finding.`, '');
     }
     if (gone.length > 0) {
@@ -263,7 +266,7 @@ export async function syncSecurityComment({ fetch, apiUrl, token, repository, nu
       if (r.json.length < 100) break;
     }
 
-    const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha });
+    const body = commentBody({ result, earlier: earlier === null ? null : earlier.body, runUrl, headSha, repository });
     if (body === null) return { action: 'none', line: 'No exploit proved a finding and there is no earlier Achilles comment, so nothing was posted on the pull request.' };
     if (earlier !== null) {
       if (earlier.body === body) return { action: 'unchanged', line: 'The Achilles comment on the pull request already says this.' };

@@ -17,10 +17,10 @@
 // Everything here is a function of values plus a `fetch` handed in, so
 // test/integrations.test.mjs runs it against a local HTTP server.
 
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
+import { aboutAnother, findingFacts, findingIdentity, groupByIdentity, legacyIssueFingerprint, sharedText } from './finding-identity.mjs';
 import {
   exercisedSentence,
   exploitLanguage,
@@ -154,6 +154,8 @@ export function readFindings(path, deliveryPath = '') {
     fix: fixFor(parsed.fixes, delivered, f.id),
     // '' on a report of one package; the path (or `.`) on a workspace report, from the id's prefix.
     package: firstLine(findingPackage(f, parsed)),
+    // What its fingerprint is made of, read from the engine's own fields before they are put in words.
+    facts: findingFacts(f, parsed),
   }));
   const w = workspaceReach(parsed);
   return {
@@ -169,18 +171,11 @@ export function readFindings(path, deliveryPath = '') {
   };
 }
 
-/**
- * The de-duplication key: one hex token from the repository, the language and the
- * engine's finding id. The id carries no seed (`CLASS@fuzz:fn`, `CLASS@file:line`
- * or the probe name), so it is the same on every run of the same code. The
- * repository is in it because one Linear team or Jira project can serve many.
- * On a workspace report the engine prefixes the id with the package path
- * (`packages/a/CLASS@...`), so two packages' findings differ, and a report of one
- * package keeps the key it always had. The root's ids are not prefixed.
- */
-export function fingerprint(repository, f) {
-  return `creddafp${createHash('sha256').update(`${repository}\n${f.language}\n${f.id}`).digest('hex').slice(0, 20)}`;
-}
+/** What a finding's fingerprint is made of. A finding from readFindings carries it already. */
+const factsOf = (f) => f.facts ?? findingFacts(f);
+
+/** The finding's one identity, the same value the pull request comment shows. See finding-identity.mjs. */
+export const fingerprint = (repository, f) => findingIdentity(repository, factsOf(f));
 
 /** "PROTOTYPE_POLLUTION through unflatten (fuzzing)" or "PROTOTYPE_POLLUTION at src/a.js:3". */
 const findingWords = (f) =>
@@ -337,7 +332,34 @@ export async function sendSlack({ webhookUrl, message, fetch, timeoutMs = TIMEOU
 
 /* ------------------------------ issue bodies ------------------------------ */
 
-const issueTitle = (f) => cap(`Achilles: ${findingWords(f)}`, 255, '...');
+const issueTitle = (f, count) => {
+  const many = count > 1 ? ` (${count} findings here)` : '';
+  return `${cap(`Achilles: ${findingWords(f)}`, 255 - many.length, '...')}${many}`;
+};
+
+/** How many findings of one issue are named one by one. The rest are counted. */
+const MAX_HERE = 10;
+/** The highest count an issue carries as a token. Past it, one more finding in the same place files nothing new. */
+const MAX_COUNT_TOKEN = 50;
+
+/**
+ * The tokens an issue for `count` findings carries: the fingerprint, then one for
+ * each count from 2 up. An open issue that states 2 does not cover 3, so the
+ * search is for the count's own token, and no finding joins an issue that does
+ * not count it.
+ */
+const countTokens = (fp, count) => [fp, ...Array.from({ length: Math.min(count, MAX_COUNT_TOKEN) - 1 }, (_, i) => `${fp}n${i + 2}`)];
+
+/** What an issue says when it stands for more than one finding: the count, then each one. [] for one finding. */
+function hereLines(all) {
+  if (all.length < 2) return [];
+  return [
+    `${sharedText(all.length)} An older open issue with this fingerprint may be about some of them.`,
+    ...all.slice(0, MAX_HERE).map((f, i) => `${i + 1}. ${cap(f.id, 300, '...')}${f.site ? `, ${cap(f.site, 300, '...')}` : ''}: ${cap(f.sentence, 300, '...')}`),
+    ...(all.length > MAX_HERE ? [`And ${all.length - MAX_HERE} more on the run's job summary.`] : []),
+    'An exploit program below is for the first one. The others are in the SARIF file, under exploitProgram.',
+  ];
+}
 
 /** Says where the exploit is when it does not fit. */
 const programNote = (f, runUrl) =>
@@ -346,16 +368,19 @@ const programNote = (f, runUrl) =>
 
 export { markdownText };
 
-export function linearDescription(f, runUrl, fp) {
+/** `all` is every finding the issue stands for, `f` first. */
+export function linearDescription(f, runUrl, fp, all = [f]) {
   const head = [
     ...(f.words ? [`${f.words.what} Usual fix: ${f.words.fix}`, ''] : []),
     markdownText(f.sentence),
     '',
+    ...hereLines(all).flatMap((line) => [markdownText(line), '']),
     `CWE: ${markdownText(f.cwe || 'n/a')}`,
     `Site: ${markdownText(f.site || 'not stated')}`,
     ...(f.package ? [`Package: ${markdownText(f.package === '.' ? 'the workspace root' : f.package)}`] : []),
     `Achilles finding id: ${markdownText(f.id)}`,
     `Achilles fingerprint: ${fp}`,
+    ...(all.length > 1 ? [`Achilles count: ${countTokens(fp, all.length).slice(1).join(' ')}`] : []),
     ...(f.fix ? [`${markdownText(f.fix.text)}${f.fix.url ? ` ${f.fix.url}` : ''}`] : []),
     '',
   ];
@@ -374,10 +399,11 @@ const p = (...content) => ({ type: 'paragraph', content });
 const t = (text, marks) => ({ type: 'text', text: String(text) === '' ? '-' : String(text), ...(marks ? { marks } : {}) });
 
 /** The issue description in Atlassian Document Format. Text nodes are plain text, so no markup forms. */
-export function jiraDescription(f, runUrl, fp) {
+export function jiraDescription(f, runUrl, fp, all = [f]) {
   const content = [
     ...(f.words ? [p(t(`${f.words.what} Usual fix: ${f.words.fix}`))] : []),
     p(t(cap(f.sentence || f.class, 2000))),
+    ...hereLines(all).map((line) => p(t(line))),
     p(t(`CWE: ${f.cwe || 'n/a'}`)),
     p(t(`Site: ${cap(f.site || 'not stated', 2000)}`)),
     ...(f.package ? [p(t(`Package: ${cap(f.package === '.' ? 'the workspace root' : f.package, 2000)}`))] : []),
@@ -395,24 +421,96 @@ export function jiraDescription(f, runUrl, fp) {
   return { type: 'doc', version: 1, content: [...content, ...run] };
 }
 
+/* --------------------------- one issue per identity --------------------------- */
+
+/** Every text in a Jira document, one line per block. A tracker answered it, so nothing about its shape is assumed. */
+const adfText = (node) =>
+  node === null || typeof node !== 'object'
+    ? ''
+    : `${typeof node.text === 'string' ? node.text : ''}${Array.isArray(node.content) ? node.content.map(adfText).join('') : ''}${node.type === 'text' ? '' : '\n'}`;
+
+/**
+ * Files one issue per identity and skips what is already open. `search(token)` and
+ * `searchTitle(start)` answer the tracker's open issues as `{ key, title, text,
+ * has(token) }`; `create(issue)` files one or throws. It stops at the first failure
+ * and returns it as `error`, and never throws.
+ *
+ * An issue filed before finding-identity.mjs carries the older value, a hash of the
+ * engine's id. It is looked for by that value, and, when the id ends in a line, by
+ * title too, because the line may have moved between that run and this one. The
+ * title gives the old line, and the old value made from it must be in the issue, so
+ * a title alone never matches. One old issue stands for one finding, and an old
+ * issue that names another export or pattern does not stand for this one.
+ */
+async function fileOnce({ repository, findings, max, search, searchTitle, create }) {
+  const groups = groupByIdentity(repository, findings, factsOf);
+  const done = { created: 0, skipped: 0, groups: groups.length, error: null };
+  const used = new Set();
+  const take = (issues, f) => {
+    const issue = issues.find((i) => !used.has(i.key) && !aboutAnother(i.text, factsOf(f)));
+    if (issue?.key) used.add(issue.key);
+    return issue !== undefined;
+  };
+  const filedBefore = async (f) => {
+    if (take(await search(legacyIssueFingerprint(repository, f.language, f.id)), f)) return true;
+    const atLine = /^(.*@.+:)\d+$/.exec(f.id)?.[1];
+    if (atLine === undefined || !f.site) return false;
+    // "REGEX_BLOWUP at src/a.js:", which is how the title of an issue filed for a line begins after the product's name.
+    const start = `${f.class} ${f.site.replace(/\d+$/, '')}`;
+    const moved = (await searchTitle(start)).filter((i) => {
+      const line = /^\d+/.exec(i.title.split(start)[1] ?? '')?.[0];
+      return line !== undefined && i.has(legacyIssueFingerprint(repository, f.language, `${atLine}${line}`));
+    });
+    return take(moved, f);
+  };
+  try {
+    for (const { fingerprint: fp, findings: all } of groups) {
+      if (done.created >= max) break;
+      const tokens = countTokens(fp, all.length);
+      let open = (await search(tokens.at(-1))).length > 0;
+      if (!open) {
+        open = true;
+        // Each one is looked for, so each old issue is spoken for, and one that is missing files the issue.
+        for (const f of all) open = (await filedBefore(f)) && open;
+      }
+      if (open) {
+        done.skipped += 1;
+        continue;
+      }
+      await create({ fp, all, tokens });
+      done.created += 1;
+    }
+  } catch (error) {
+    done.error = error;
+  }
+  return done;
+}
+
+/** What the log and the job summary say of a delivery that did not fail. */
+function issueLine(name, { created, skipped, groups }, findings, max) {
+  const capped = groups - skipped - created;
+  const shared = findings.length > groups ? ` The ${findings.length} proven findings make ${groups} issue(s), because the report does not tell some of them apart.` : '';
+  return `${name}: ${created} issue(s) created, ${skipped} already open${capped > 0 ? `, ${capped} not filed (max-issues ${max})` : ''}.${shared}`;
+}
+
 /* ---------------------------------- Linear ---------------------------------- */
 
+const LINEAR_OPEN = 'state: { type: { nin: ["completed", "canceled"] } }';
 const LINEAR_SEARCH =
-  'query($teamId: ID!, $fp: String!) { issues(first: 1, filter: { team: { id: { eq: $teamId } }, ' +
-  'description: { contains: $fp }, state: { type: { nin: ["completed", "canceled"] } } }) { nodes { id identifier } } }';
+  'query($teamId: ID!, $fp: String!) { issues(first: 5, filter: { team: { id: { eq: $teamId } }, ' +
+  `description: { contains: $fp }, ${LINEAR_OPEN} }) { nodes { id identifier title description } } }`;
+const LINEAR_SEARCH_TITLE =
+  'query($teamId: ID!, $title: String!) { issues(first: 50, filter: { team: { id: { eq: $teamId } }, ' +
+  `title: { contains: $title }, description: { contains: "creddafp" }, ${LINEAR_OPEN} }) { nodes { id identifier title description } } }`;
 const LINEAR_CREATE =
   'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }';
 
-const issueLine = (name, created, skipped, capped, max) =>
-  `${name}: ${created} issue(s) created, ${skipped} already open${capped > 0 ? `, ${capped} not filed (max-issues ${max})` : ''}.`;
-
 /**
- * One Linear issue per proven finding, skipping any whose fingerprint already
- * appears in an open issue's description, capped at `max` created. Stops at the
- * first failure with one line. Unproven patterns are never passed in.
+ * One Linear issue per identity, skipping any already open, capped at `max`
+ * created. Stops at the first failure with one line. Unproven patterns are never
+ * passed in.
  */
 export async function deliverLinear({ apiKey, teamId, repository, findings, runUrl, max, fetch, apiUrl = LINEAR_API, timeoutMs = TIMEOUT_MS }) {
-  const secrets = [apiKey];
   const headers = { 'content-type': 'application/json', authorization: apiKey };
   const gql = async (query, variables) => {
     const r = await request(fetch, apiUrl, { method: 'POST', headers, body: JSON.stringify({ query, variables }) }, timeoutMs);
@@ -424,27 +522,26 @@ export async function deliverLinear({ apiKey, teamId, repository, findings, runU
     }
     return r.json.data;
   };
-  let created = 0;
-  let skipped = 0;
-  try {
-    for (const f of findings) {
-      if (created >= max) break;
-      const fp = fingerprint(repository, f);
-      const found = await gql(LINEAR_SEARCH, { teamId, fp });
-      if ((found?.issues?.nodes?.length ?? 0) > 0) {
-        skipped += 1;
-        continue;
-      }
+  const issues = (data) =>
+    (data?.issues?.nodes ?? []).map((n) => {
+      const text = String(n?.description ?? '');
+      return { key: n?.id, title: String(n?.title ?? ''), text, has: (token) => text.includes(token) };
+    });
+  const done = await fileOnce({
+    repository,
+    findings,
+    max,
+    search: async (fp) => issues(await gql(LINEAR_SEARCH, { teamId, fp })),
+    searchTitle: async (title) => issues(await gql(LINEAR_SEARCH_TITLE, { teamId, title })),
+    create: async ({ fp, all }) => {
       const made = await gql(LINEAR_CREATE, {
-        input: { teamId, title: issueTitle(f), description: linearDescription(f, runUrl, fp) },
+        input: { teamId, title: issueTitle(all[0], all.length), description: linearDescription(all[0], runUrl, fp, all) },
       });
       if (made?.issueCreate?.success !== true) throw new Error('Linear did not confirm issueCreate');
-      created += 1;
-    }
-  } catch (error) {
-    return { created, skipped, line: failure('Linear', error, secrets) };
-  }
-  return { created, skipped, line: issueLine('Linear', created, skipped, findings.length - skipped - created, max) };
+    },
+  });
+  const line = done.error === null ? issueLine('Linear', done, findings, max) : failure('Linear', done.error, [apiKey]);
+  return { created: done.created, skipped: done.skipped, line };
 }
 
 /* ----------------------------------- Jira ----------------------------------- */
@@ -452,33 +549,39 @@ export async function deliverLinear({ apiKey, teamId, repository, findings, runU
 const jqlString = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
 /**
- * One Jira Cloud issue per proven finding (REST v3). De-duplication is a JQL
- * search for the finding's fingerprint, which is also set as a label so the
- * match is exact rather than a text-index guess.
+ * One Jira Cloud issue per identity (REST v3). De-duplication is a JQL search
+ * for the finding's fingerprint, which is also set as a label so the match is
+ * exact rather than a text-index guess.
  */
 export async function deliverJira({ baseUrl, email, apiToken, projectKey, issueType, repository, findings, runUrl, max, fetch, timeoutMs = TIMEOUT_MS }) {
   const basic = Buffer.from(`${email}:${apiToken}`).toString('base64');
   const auth = `Basic ${basic}`;
-  const secrets = [apiToken, email, auth, basic];
   const headers = { 'content-type': 'application/json', accept: 'application/json', authorization: auth };
   const base = baseUrl.replace(/\/+$/, '');
-  let created = 0;
-  let skipped = 0;
-  try {
-    for (const f of findings) {
-      if (created >= max) break;
-      const fp = fingerprint(repository, f);
-      const jql = `project = ${jqlString(projectKey)} AND statusCategory != Done AND labels = ${jqlString(fp)}`;
-      const search = await request(fetch, `${base}/rest/api/3/search/jql`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ jql, maxResults: 1, fields: ['key'] }),
-      }, timeoutMs);
-      if (!search.ok) throw new Error(`Jira search answered ${search.status}`);
-      if ((search.json?.issues?.length ?? 0) > 0) {
-        skipped += 1;
-        continue;
-      }
+  const labelled = async (label, maxResults, order = '') => {
+    const jql = `project = ${jqlString(projectKey)} AND statusCategory != Done AND labels = ${jqlString(label)}${order}`;
+    const found = await request(fetch, `${base}/rest/api/3/search/jql`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ jql, maxResults, fields: ['summary', 'labels', 'description'] }),
+    }, timeoutMs);
+    if (!found.ok) throw new Error(`Jira search answered ${found.status}`);
+    return (found.json?.issues ?? []).map((i) => ({
+      key: i?.key,
+      title: String(i?.fields?.summary ?? ''),
+      text: adfText(i?.fields?.description ?? null),
+      has: (token) => Array.isArray(i?.fields?.labels) && i.fields.labels.includes(token),
+    }));
+  };
+  const done = await fileOnce({
+    repository,
+    findings,
+    max,
+    search: (fp) => labelled(fp, 5),
+    // Every issue filed here has the label `credda`. Their titles are compared in fileOnce, because Jira's own text
+    // search splits words its own way. Oldest first: an issue with the older value predates every one with the new value.
+    searchTitle: () => labelled('credda', 100, ' ORDER BY created ASC'),
+    create: async ({ fp, all, tokens }) => {
       const made = await request(fetch, `${base}/rest/api/3/issue`, {
         method: 'POST',
         headers,
@@ -486,17 +589,15 @@ export async function deliverJira({ baseUrl, email, apiToken, projectKey, issueT
           fields: {
             project: { key: projectKey },
             issuetype: { name: issueType },
-            summary: issueTitle(f),
-            description: jiraDescription(f, runUrl, fp),
-            labels: ['credda', fp],
+            summary: issueTitle(all[0], all.length),
+            description: jiraDescription(all[0], runUrl, fp, all),
+            labels: ['credda', ...tokens],
           },
         }),
       }, timeoutMs);
       if (!made.ok) throw new Error(`Jira create answered ${made.status}`);
-      created += 1;
-    }
-  } catch (error) {
-    return { created, skipped, line: failure('Jira', error, secrets) };
-  }
-  return { created, skipped, line: issueLine('Jira', created, skipped, findings.length - skipped - created, max) };
+    },
+  });
+  const line = done.error === null ? issueLine('Jira', done, findings, max) : failure('Jira', done.error, [apiToken, email, auth, basic]);
+  return { created: done.created, skipped: done.skipped, line };
 }
