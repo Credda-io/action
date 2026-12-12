@@ -467,9 +467,9 @@ export function findingGroups(result, compare) {
     {
       heading: [
         `### ${plural(older.length, 'older finding')}`, '',
-        'Achilles proved the same finding on the base commit, so it was there before this pull request. It still needs a fix. `security-new-or-unknown` does not count it.', '',
+        'Achilles proved a finding of the same class in the same package on the base commit. It still needs a fix. `security-new-or-unknown` does not count it.', '',
         // Measured on the engine's own attribution code, 2026-12-12: its id for a package probe has no function name.
-        'The engine keeps one finding of each class for a package. If this pull request adds a second flaw of a class listed here to the same package, this run does not tell it from the old one.', '',
+        'The engine keeps one finding of each class for a package. If this pull request adds another flaw of a class listed here to the same package, or puts one in the place of the old one, this run does not tell it from the old one.', '',
       ],
       findings: older,
     },

@@ -326,11 +326,14 @@ inputs:
     # When nothing is proven, nothing more is scanned.
     #
     # THE CHECKOUT NEEDS HISTORY. actions/checkout fetches one commit unless `fetch-depth: 0` is set, and then there is
-    # nothing to compare with. The scan still runs and reports, and the job says it did not compare.
+    # nothing to compare with. The scan still runs and reports, and the job says it did not compare. Leave `ref:` out: the
+    # checkout must be this pull request's head, or GitHub's merge of it, or nothing is compared.
     #
     # THE GATE, and why it is written this way. `security-new-or-unknown` is always a number on a finished security run, and
     # a finding that could not be compared counts as new, so `> 0` alone never lets one through. The `== ''` covers what this
-    # action cannot: a version of it from before this output, or a wrong step id. GitHub reads a missing output as 0.
+    # action cannot: a version of it from before this output, a wrong step id, or a scan that was skipped or that failed under
+    # `continue-on-error`. GitHub reads a missing output as 0. Keep the gate in the job that scans: a matrix keeps one job
+    # output for all its jobs, and GitHub counts a required job that was skipped as passed.
     #
     #       - uses: actions/checkout@v4
     #         with:
@@ -342,19 +345,24 @@ inputs:
     #           compare-with-base: 'true'
     #       - if: github.event_name == 'pull_request' && (steps.achilles.outputs.security-new-or-unknown == '' || steps.achilles.outputs.security-new-or-unknown > 0)
     #         run: |
-    #           echo "::error::Achilles proved a finding that is new in this pull request, or that it could not compare with the base. See the job summary."
+    #           echo "::error::Achilles proved a finding that may be new in this pull request, or the scan gave no answer. See the job summary."
     #           exit 1
     #
-    # WHAT IT CANNOT TELL. The engine keeps one finding per class for a package. A second flaw of a class the base already
-    # has, in the same package, is reported as the old one. Claims are not compared. And the base is scanned as it is in
-    # git: a package that loads only after a build step does not load there, so its findings are not compared.
+    # WHAT THIS GATE LETS THROUGH. The engine keeps one finding per class for a package, and a repository with one package is
+    # one package. When the base already has a proven finding of a class, a pull request that adds another of that class to the
+    # package, or puts another in its place, is reported as older and passes. Fix the older finding first, and then a new one
+    # stops the pull request. Claims never count. A merge queue (`merge_group`) is not compared, and this gate does nothing
+    # there. GitHub starts no run when a pull request is pointed at another base branch: push a commit to it.
+    #
+    # The base is scanned as it is in git: a package that loads only after a build step does not load there, so its findings
+    # are not compared, and count.
     description: >-
       In security mode on a pull_request event, tell the proven findings this
       pull request introduced from the ones that were there before. Needs
       fetch-depth: 0 on actions/checkout. When something is proven, the code
       before the pull request is scanned too, so the run takes longer. Gate on
-      the security-new-or-unknown output. Ignored on other events and by the
-      other modes.
+      the security-new-or-unknown output, and read there what it cannot tell.
+      Ignored on other events and by the other modes.
     default: "false"
   ci-verdict:
     # Any mode, and off by default. Reads the jobs of THIS workflow run from
@@ -765,8 +773,9 @@ outputs:
       compare-with-base on a pull_request event: the ones this pull request
       introduced, plus the ones that could not be compared with the base. When
       nothing was compared, every proven finding. So a comparison that failed is
-      never 0 while something is proven. Counts only findings a witness run
-      confirmed. Empty in the other modes.
+      never 0 while something is proven. It cannot tell a second finding from an
+      older one of the same class in the same package, and does not count it.
+      Empty in the other modes.
     value: ${{ steps.credda.outputs.security-new-or-unknown }}
   security-claims:
     description: >-

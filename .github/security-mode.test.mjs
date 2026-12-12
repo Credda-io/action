@@ -1176,7 +1176,7 @@ describe('compare-with-base: what the job summary and the annotation say', () =>
     const order = [
       '**Compared with the base:** 1 introduced by this pull request (PROTOTYPE_POLLUTION), 1 older (PATH_TRAVERSAL), 1 not compared (ARCHIVE_TRAVERSAL).',
       '### 1 finding this pull request introduced\n', '#### 1. Prototype pollution', '**Compared with the base:** the base ran clean',
-      '### 1 older finding\n', 'this run does not tell it from the old one', '#### 2. Path traversal', '**Compared with the base:** also proven at the base',
+      '### 1 older finding\n', 'a finding of the same class in the same package on the base commit', 'or puts one in the place of the old one, this run does not tell it from the old one', '#### 2. Path traversal', '**Compared with the base:** also proven at the base',
       '### 1 finding that could not be compared\n', '#### 3. Archive traversal', '**Compared with the base:** the base was ABSTAINED',
     ].map(at);
     assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -1339,6 +1339,10 @@ describe('the gate example in action.yml', () => {
     assert.match(yml, /\n {2}security-new-or-unknown:\n[\s\S]*?value: \$\{\{ steps\.credda\.outputs\.security-new-or-unknown \}\}/);
     assert.match(yml, /\n {2}compare-with-base:\n/);
     assert.match(yml, /\n {4}# {11}compare-with-base: 'true'\n/);
+    // The gate also stops when there is no answer, so its message cannot say that something was proven.
+    assert.match(yml, /echo "::error::Achilles proved a finding that may be new in this pull request, or the scan gave no answer\./);
+    // Whoever reads only the output's description still meets the limit.
+    assert.match(yml, /\n {2}security-new-or-unknown:\n[\s\S]*?same class in the same package, and does not count it\.[\s\S]*?\n {4}value:/);
     assert.match(yml, /\n {8}CREDDA_COMPARE_WITH_BASE: \$\{\{ inputs\.compare-with-base \}\}\n/);
   });
 });
