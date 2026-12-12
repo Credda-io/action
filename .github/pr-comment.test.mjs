@@ -937,6 +937,15 @@ describe('jobs that share one comment', () => {
     assert.doesNotMatch(body, /not listed here/);
   });
 
+  it('a comment whose hidden lines a person deleted still holds the findings it shows', async () => {
+    const gh = fakeGitHub();
+    await sync(gh, report([polluted('merge')]), { job: jobOf({ id: 'node' }) });
+    gh.comments[0].body = gh.comments[0].body.split('\n').filter((l, i) => i === 0 || !l.startsWith('<!--')).join('\n');
+    await sync(gh, X, { job: jobOf({ id: 'browser' }) });
+    assert.equal(heading(gh), '### Achilles security: 1 proven finding');
+    assert.match(gh.comments[0].body, /No longer proven on this run:\n\n- `creddafp[0-9a-f]{20}` was proven on an earlier commit\. .* does not say which check proved it, so this does not show it is fixed\./);
+  });
+
   it('a file name with a line separator in it is not read as a hidden line', () => {
     const fp = securityFingerprint(polluted('merge'), {});
     for (const gap of ['\u2028', '\u2029', '\r']) {

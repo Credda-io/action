@@ -207,7 +207,9 @@ export function readJobs(body) {
     said = null;
   }
   if (said === null) {
-    const { proven, gone } = readHidden(body);
+    const { proven: hidden, gone } = readHidden(body);
+    // Also the ones it shows, in case a person deleted the hidden lines with an edit.
+    const proven = [...new Set([...hidden, ...matched(body, /^ {2}Fingerprint `([a-z0-9-]+)`/).map((m) => m[1]).filter((fp) => IDENTITY.test(fp))])];
     if (proven.length + gone.length > 0) {
       jobs.set(UNNAMED, { name: '', run: '', sha: '', total: 0, shared: true, proven: new Map(proven.map((fp) => [fp, 1])), gone: new Map(gone.map((fp) => [fp, { clean: false, sure: false, sha: '', engine: '' }])) });
     }
