@@ -249,6 +249,17 @@ describe('Slack', () => {
     assert.match(all, /Ran 2 exploit probes and fuzzed 2 exported functions\. No exploit succeeded\. That is not an audit/);
   });
 
+  it('outside security mode, a run with no outcome does not claim a result', () => {
+    const say = (over) => slackMessage({ repository: 'a/b', mode: 'discover', outcome: '', runUrl: null, findings: [], unprovenCount: 0, statedFindings: 0, ...over });
+    const outcome = (m) => m.blocks[1].fields[1].text;
+    assert.deepEqual([say({}).text, outcome(say({}))], ['Achilles stated no finding in a/b', '*Outcome*\nno finding stated']);
+    // Sweep can have opened pull requests and triage can have posted, and neither says so to this step.
+    for (const mode of ['sweep', 'triage', 'investigate']) assert.deepEqual([say({ mode }).text, outcome(say({ mode }))], ['Achilles gave no outcome in a/b', '*Outcome*\nnone given to this message. Read the job summary']);
+    assert.deepEqual([say({ statedFindings: 2 }).text, outcome(say({ statedFindings: 2 }))], ['Achilles stated 2 findings in a/b', '*Outcome*\nfindings stated, not proven']);
+    const reached = say({ mode: 'investigate', outcome: 'REPRODUCED_AND_DIAGNOSED' });
+    assert.deepEqual([reached.text, outcome(reached)], ['Achilles reached REPRODUCED_AND_DIAGNOSED in a/b', '*Outcome*\nREPRODUCED_AND_DIAGNOSED']);
+  });
+
   it('never lists unproven patterns, only a labelled count', () => {
     const m = slackMessage({ repository: 'a/b', mode: 'security', outcome: '', runUrl: null, findings: [], unprovenCount: 4, statedFindings: 0 });
     assert.match(JSON.stringify(m.blocks), /4 unproven pattern\(s\), not findings/);

@@ -234,7 +234,13 @@ export function slackMessage({ repository, mode, outcome, runUrl, findings, unpr
   const partial = security && count === 0 && !limited && workspace?.partial === true;
   // The headline, and the Outcome field.
   const verdict = () => {
-    if (!security) return [`Achilles ${outcome === '' ? 'ran' : `reached ${outcome}`} in ${repository}`, outcome || 'established a result'];
+    if (!security) {
+      if (outcome !== '') return [`Achilles reached ${outcome} in ${repository}`, outcome];
+      if (count > 0) return [`Achilles stated ${count} finding${count === 1 ? '' : 's'} in ${repository}`, 'findings stated, not proven'];
+      // `notify-on: always` also posts these. Only discover tells this step how much it stated. Sweep, triage and a
+      // skipped event tell it nothing, so nothing is claimed for them.
+      return mode === 'discover' ? [`Achilles stated no finding in ${repository}`, 'no finding stated'] : [`Achilles gave no outcome in ${repository}`, 'none given to this message. Read the job summary'];
+    }
     if (count > 0) return [`Achilles proved ${count} finding${count === 1 ? '' : 's'} in ${repository}`, 'findings proven by exploit'];
     if (unread) return [`Achilles could not read its own report in ${repository}`, 'not known: the report could not be read'];
     if (limited) return [`Achilles could not exercise the code in ${repository}`, 'could not exercise the code'];
