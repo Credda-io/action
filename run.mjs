@@ -1383,9 +1383,9 @@ async function security() {
   // What was claimed and not proven. '' when security.json lists no probes, never a 0 nothing measured.
   output('security-claims', String(securityClaims(result)?.total ?? ''));
   output('sarif-path', existsSync(sarif) ? sarif : '');
-  // Older findings stay in the file, for the same reason, and GitHub compares a pull request's alerts with its base by itself.
   // Read by the upload step. GitHub marks an alert fixed when the next upload does not list it, so a run that
   // tested nothing uploads nothing: its empty file would close alerts nobody tested again.
+  // For the same reason the file keeps the findings `compare-with-base` calls older.
   const tested = updatesCodeScanning(result);
   output('sarif-upload', existsSync(sarif) && tested ? 'true' : 'false');
   // Lower case first: the step's own `== 'true'` ignores case, so `True` has always uploaded.
