@@ -690,22 +690,38 @@ describe('an input that is blank, misspelt or of the wrong type', () => {
       assert.equal(r.outputs['should-post'], 'false', v);
       assert.ok(r.annotations.includes(`::warning::The \`comment\` input is "${v}", which is not true, always or false, so nothing is posted. The job summary has the full text.`), r.stdout);
     }
+    for (const v of ['yes', 'On', '1']) {
+      const r = posts(v);
+      assert.equal(r.outputs['should-post'], 'true', `${v} posts on @v1 today, and still does`);
+      assert.ok(r.annotations.includes(`::warning::The \`comment\` input is "${v}", which is not true, always or false, so it is read as true.`), r.stdout);
+    }
     for (const [v, post] of [['', 'true'], ['true', 'true'], ['True', 'true'], ['always', 'true'], ['FALSE', 'false'], ['false', 'false']]) {
       const r = posts(v);
       assert.equal(r.outputs['should-post'], post, v);
       assert.deepEqual(r.annotations, [], v);
     }
   });
-  it('an on/off input: True is on, yes is off and named, blank is the default', () => {
+  it('an on/off input: only true is on, as on @v1 today; True and yes are off and named, blank is the default', () => {
     const kept = (v) => runMode('security', writeReport(CLEAN_REPORT), { CREDDA_KEEP_REPORT: v });
-    assert.notEqual(kept('True').outputs['security-report-path'], '');
-    const yes = kept('yes');
-    assert.equal(yes.outputs['security-report-path'], '');
-    assert.match(yes.annotations.join('\n'), /^::warning::The `keep-report` input is "yes", which is neither true nor false, so it is off\./m);
-    assert.deepEqual(kept('').annotations, []);
+    assert.notEqual(kept('true').outputs['security-report-path'], '');
+    for (const v of ['True', 'yes']) {
+      const r = kept(v);
+      assert.equal(r.outputs['security-report-path'], '', v);
+      assert.deepEqual(r.annotations, [`::warning::The \`keep-report\` input is "${v}", so it is off. To turn it on, write 'true' in lower case.`]);
+    }
+    for (const v of ['', 'false', 'False']) assert.deepEqual(kept(v).annotations, [], v);
+  });
+  it('open-pull-request: True stays a warning, because a job with no contents: write would turn red at the push', () => {
+    const proven = `if (args[0] === 'investigate') writeFileSync(opt('--out'), JSON.stringify({ investigationId: 'i', outcome: 'O', establishedSomething: true, delivery: { deliverable: true, reason: 'r' } })); else process.stdout.write('text\\n');`;
+    const deliver = (v) => runMode('investigate', proven, { CREDDA_OPEN_PULL_REQUEST: v });
+    assert.equal(deliver('true').outputs.deliver, 'true');
+    const r = deliver('True');
+    assert.equal(r.outputs.deliver, 'false');
+    assert.match(r.annotations.join('\n'), /^::warning::The `open-pull-request` input is "True", so it is off\./);
   });
   it('upload-sarif: blank switches the upload off, and says so', () => {
-    assert.match(runMode('security', writeReport(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: '' }).annotations.join('\n'), /The `upload-sarif` input is blank, which is neither true nor false, so it is off\./);
+    assert.match(runMode('security', writeReport(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: '' }).annotations.join('\n'), /The `upload-sarif` input is blank, so it is off\./);
+    assert.deepEqual(runMode('security', writeReport(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: 'True' }).annotations, [], 'the step uploads for True');
   });
   it('a value with a line break cannot write a second workflow command', () => {
     const r = runMode('security', writeReport(CLEAN_REPORT), { CREDDA_KEEP_REPORT: 'x\n::error::forged' });

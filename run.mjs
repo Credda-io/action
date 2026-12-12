@@ -158,23 +158,28 @@ function output(name, value) {
 const asTyped = (value) => (String(value).trim() === '' ? 'blank' : JSON.stringify(oneLine(String(value).trim()).slice(0, 40)));
 
 /**
- * An on/off input. `True` is true, as it is in a workflow expression. Anything else that is neither true nor
- * false (`yes`, `on`, `1`) stays off and is named, so a feature somebody asked for is never off in silence.
+ * An on/off input. Only `true` is on, as it always was: a workflow that says `True` was green with the feature off,
+ * and turning it on now could push a branch it may not push, or call a paid model. Anything else that is not false
+ * (`True`, `yes`, `1`) stays off and is named, so a feature somebody asked for is never off in silence.
  */
 function onOff(value, input) {
-  const said = String(value).trim().toLowerCase();
-  if (said !== 'true' && said !== 'false') {
-    console.log(`::warning::The \`${input}\` input is ${asTyped(value)}, which is neither true nor false, so it is off. Write 'true' to turn it on.`);
+  const said = String(value).trim();
+  if (said !== 'true' && said.toLowerCase() !== 'false') {
+    console.log(`::warning::The \`${input}\` input is ${asTyped(value)}, so it is off. To turn it on, write 'true' in lower case.`);
   }
   return said === 'true';
 }
 
-/** The `comment` input. A value it does not know posts nothing: a comment nobody wanted cannot be taken back. */
+/**
+ * The `comment` input. Any value but `false` used to post, so `yes`, `on` and `1` still do, with a warning. A value
+ * that says neither posts nothing: a comment nobody wanted cannot be taken back.
+ */
 function commentInput(value) {
   const said = String(value).trim().toLowerCase();
   if (said === 'true' || said === 'always' || said === 'false') return said;
-  console.log(`::warning::The \`comment\` input is ${asTyped(value)}, which is not true, always or false, so nothing is posted. The job summary has the full text.`);
-  return 'false';
+  const yes = said === 'yes' || said === 'on' || said === '1';
+  console.log(`::warning::The \`comment\` input is ${asTyped(value)}, which is not true, always or false, so ${yes ? 'it is read as true' : 'nothing is posted. The job summary has the full text'}.`);
+  return yes ? 'true' : 'false';
 }
 
 /** The inputs each tracker needs. Its step in action.yml runs only when every one is set. */
@@ -1315,7 +1320,8 @@ async function security() {
   // could not exercise the code uploads nothing: its empty file would close alerts nobody tested again.
   const notExercised = reachWarning(result) !== null;
   output('sarif-upload', existsSync(sarif) && !notExercised ? 'true' : 'false');
-  if (onOff(process.env['CREDDA_UPLOAD_SARIF'] ?? 'false', 'upload-sarif') && notExercised) {
+  // Lower case first: the step's own `== 'true'` ignores case, so `True` has always uploaded.
+  if (onOff((process.env['CREDDA_UPLOAD_SARIF'] ?? 'false').toLowerCase(), 'upload-sarif') && notExercised) {
     writeSummary('**Code scanning was not updated.** This run did not exercise your code, and an empty upload would let GitHub mark earlier alerts as fixed. They stay as they were.\n\n');
   }
   // Counted off the engine's own status; empty when `fix` is off.

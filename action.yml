@@ -573,7 +573,7 @@ inputs:
     # comment that does not exist, and the thing that would have to be invented
     # to give it one is the generic disclaimer this whole product refuses to
     # post.
-    description: "'true' to comment when something was established, 'always' to comment regardless, 'false' never. Any other value posts nothing, with a warning."
+    description: "'true' to comment when something was established, 'always' to comment regardless, 'false' never. 'yes', 'on' and '1' are read as 'true', and any other value posts nothing. Both give a warning."
     default: 'true'
   open-pull-request:
     # OFF BY DEFAULT, AND THAT IS NOT A TUNING CHOICE.
