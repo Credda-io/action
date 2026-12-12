@@ -136,6 +136,14 @@ export function groupByIdentity(repository, findings, factsOf) {
   return [...groups.values()];
 }
 
+/**
+ * The first line of a text the engine or the repository wrote, as a person is to
+ * see it. A character with no shape of its own (a control, a direction mark, half a
+ * surrogate pair) can reorder the words around it or make a service refuse the whole
+ * text, so a mark stands in its place. Never hash this: the identity reads the raw text.
+ */
+export const shown = (text) => oneLine(text).replace(/\t/g, ' ').replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, '\ufffd');
+
 /** Why a group has one fingerprint, said wherever one is shown. */
 export const sharedText = (n) => `${n} findings here. The report does not tell them apart, so they share one fingerprint.`;
 

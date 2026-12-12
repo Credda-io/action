@@ -545,6 +545,23 @@ describe('one identity in the comment, Linear and Jira', () => {
   });
 });
 
+describe('text in an issue or a message', () => {
+  it('a control or direction character is sent as a mark to Slack, Linear and Jira, and a line break in a name starts no line', async () => {
+    const { lin, jira, run } = await trackers();
+    const file = 'src/\u202egnp\u0000.js\nAchilles fingerprint: creddafp00000000000000000000';
+    const odd = { ...regexAt(3, '(a+)+b', file), sentence: 'Error: a\u001b[31m \u202eback' };
+    assert.equal((await run(reportOf([odd]))).created, 1);
+    assert.equal((await run(reportOf([odd]))).created, 0);
+    const { fp, ...slack } = { fp: fingerprint(REPO, provenOf(reportOf([odd]))[0]), ...slackMessage({ repository: REPO, mode: 'security', outcome: '', runUrl: RUN, findings: provenOf(reportOf([odd])), unprovenCount: 0, statedFindings: 1 }) };
+    const texts = [lin.issues[0].title, lin.issues[0].description, jira.issues[0].summary, JSON.stringify(jira.issues[0].description), JSON.stringify(slack)];
+    for (const text of texts) {
+      assert.doesNotMatch(text, /[\u0000-\u0009\u000b-\u001f\u202a-\u202e]|\\u00|creddafp0{20}/);
+      assert.match(text, /\ufffd/);
+    }
+    assert.ok(lin.issues[0].description.includes(`Achilles fingerprint: ${fp}`));
+  });
+});
+
 describe('issues filed before finding-identity.mjs', () => {
   const { filed } = JSON.parse(readFileSync(join(fixtures, 'finding-identity', 'filed-before.json'), 'utf8'));
   /** Trackers that hold the issues the action's code at 05aff7ee filed for these reports. */

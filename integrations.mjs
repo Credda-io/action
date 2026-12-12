@@ -20,7 +20,7 @@
 import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
-import { aboutAnother, findingFacts, findingIdentity, groupByIdentity, legacyIssueFingerprint, sharedText } from './finding-identity.mjs';
+import { aboutAnother, findingFacts, findingIdentity, groupByIdentity, legacyIssueFingerprint, sharedText, shown } from './finding-identity.mjs';
 import {
   exercisedSentence,
   exploitLanguage,
@@ -30,7 +30,6 @@ import {
   markdownText,
   missedText,
   nothingProvenText,
-  oneLine,
   packageWords,
   PROVEN_WORDS,
   ranText,
@@ -99,11 +98,11 @@ export function checkUrl(value, input) {
   return null;
 }
 
-const firstLine = (text) => oneLine(text).trim();
+const firstLine = (text) => shown(text).trim();
 
 /** The first line of a text, cut to `max` with "..." as the job summary cuts it. Not escaped: slackText escapes the whole block. */
 const cutLine = (text, max) => {
-  const line = oneLine(text);
+  const line = shown(text);
   return line.length > max ? `${line.slice(0, max)}...` : line;
 };
 
@@ -369,7 +368,7 @@ function hereLines(all) {
   if (all.length < 2) return [];
   return [
     `${sharedText(all.length)} An older open issue with this fingerprint may be about some of them.`,
-    ...all.slice(0, MAX_HERE).map((f, i) => `${i + 1}. ${cap(f.id, 300, '...')}${f.site ? `, ${cap(f.site, 300, '...')}` : ''}: ${cap(f.sentence, 300, '...')}`),
+    ...all.slice(0, MAX_HERE).map((f, i) => `${i + 1}. ${cap(shown(f.id), 300, '...')}${f.site ? `, ${cap(f.site, 300, '...')}` : ''}: ${cap(f.sentence, 300, '...')}`),
     ...(all.length > MAX_HERE ? [`And ${all.length - MAX_HERE} more on the run's job summary.`] : []),
     'An exploit program below is for the first one. The others are in the SARIF file, under exploitProgram.',
   ];
@@ -392,7 +391,7 @@ export function linearDescription(f, runUrl, fp, all = [f]) {
     `CWE: ${markdownText(f.cwe || 'n/a')}`,
     `Site: ${markdownText(f.site || 'not stated')}`,
     ...(f.package ? [`Package: ${markdownText(f.package === '.' ? 'the workspace root' : f.package)}`] : []),
-    `Achilles finding id: ${markdownText(f.id)}`,
+    `Achilles finding id: ${markdownText(shown(f.id))}`,
     `Achilles fingerprint: ${fp}`,
     ...(all.length > 1 ? [`Achilles count: ${countTokens(fp, all.length).slice(1).join(' ')}`] : []),
     ...(f.fix ? [`${markdownText(f.fix.text)}${f.fix.url ? ` ${f.fix.url}` : ''}`] : []),
@@ -421,7 +420,7 @@ export function jiraDescription(f, runUrl, fp, all = [f]) {
     p(t(`CWE: ${f.cwe || 'n/a'}`)),
     p(t(`Site: ${cap(f.site || 'not stated', 2000)}`)),
     ...(f.package ? [p(t(`Package: ${cap(f.package === '.' ? 'the workspace root' : f.package, 2000)}`))] : []),
-    p(t(`Achilles finding id: ${cap(f.id, 2000)}`)),
+    p(t(`Achilles finding id: ${cap(shown(f.id), 2000)}`)),
     p(t(`Achilles fingerprint: ${fp}`)),
     ...(f.fix ? [f.fix.url ? p(t(`${f.fix.text} `), t(f.fix.url, [{ type: 'link', attrs: { href: f.fix.url } }])) : p(t(f.fix.text))] : []),
   ];

@@ -427,6 +427,23 @@ describe('syncSecurityComment against a fake GitHub API', () => {
   });
 });
 
+describe('text in the comment', () => {
+  it('a control, a direction mark or half a character is shown as a mark, and the fingerprint still tells the names apart', () => {
+    const at = (file) => ({ ...regex(1), site: { kind: 'source', file, line: 1 }, sentence: `Error: a\u0000b\u001b[31m \u202eback ${file}` });
+    const body = commentBody({ result: report([at('src/\u202egnp.js'), at('src/\ufffdgnp.js'), at(`${'a'.repeat(199)}\u{1f600}`)]), earlier: null, runUrl: RUN, headSha: SHA });
+    assert.doesNotMatch(body, /[\u0000-\u0009\u000b-\u001f\u202a-\u202e\u2066-\u2069]/);
+    assert.doesNotMatch(body, /\p{Cs}/u);
+    assert.match(body, /at `src\/\ufffdgnp\.js:1`/);
+    assert.equal(readHidden(body).proven.length, 3);
+  });
+
+  it('a name or a number in the sentence is not a mention or a link, and other text is left alone', () => {
+    const body = commentBody({ result: report([{ ...regex(1), sentence: 'Pattern: /(.+)@example.com #12 a@(b)# c/' }]), earlier: null, runUrl: RUN, headSha: SHA });
+    assert.doesNotMatch(body, /@[A-Za-z0-9]|#[0-9]/);
+    assert.ok(body.includes('\\@\u200bexample\\.com \\#\u200b12 a\\@\\(b\\)\\# c'));
+  });
+});
+
 /* ------------------------------- one identity ------------------------------- */
 
 /** A regular expression finding in the engine's own words, with its pattern, as material-ui.json has two. */

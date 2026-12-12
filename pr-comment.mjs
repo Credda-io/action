@@ -31,7 +31,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { aboutAnother, findingFacts, groupByIdentity, IDENTITY, legacyCommentFingerprint, sharedText } from './finding-identity.mjs';
+import { aboutAnother, findingFacts, groupByIdentity, IDENTITY, legacyCommentFingerprint, sharedText, shown } from './finding-identity.mjs';
 import { codeSpan, engineVersionText, findingPackage, nothingProvenText, oneLine, packageWords, partialReach, plain, reachWarning, securityClaims, siteText } from './findings.mjs';
 
 /**
@@ -178,7 +178,7 @@ export function jobFrom(env) {
   return {
     key: jobKey(...parts, matrix),
     base: jobKey(...parts, ''),
-    name: oneLine(`${name}${values.length > 0 ? ` (${values.join(', ')})` : ''}`).slice(0, 100),
+    name: shown(`${name}${values.length > 0 ? ` (${values.join(', ')})` : ''}`).slice(0, 100),
     alone: said !== '',
     run: id === '' ? '' : `${get('GITHUB_RUN_ID')}.${get('GITHUB_RUN_ATTEMPT')}`,
   };
@@ -219,7 +219,7 @@ export function readJobs(body) {
   for (const [key, j] of Object.entries(said)) {
     if (j === null || typeof j !== 'object') continue;
     jobs.set(key, {
-      name: oneLine(j.name).slice(0, 100),
+      name: shown(j.name).slice(0, 100),
       run: String(j.run ?? ''),
       sha: commit(j.sha),
       total: Number.isInteger(j.total) && j.total > 0 ? j.total : 0,
@@ -271,13 +271,18 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** Where a finding is, in code spans: its site and the function a fuzz proof called. */
 function placeText(finding) {
-  const site = siteText(finding.site, (s) => codeSpan(oneLine(s).slice(0, 200)));
-  const fn = typeof finding.fuzz?.function === 'string' && finding.fuzz.function !== '' ? ` through ${codeSpan(oneLine(finding.fuzz.function).slice(0, 120))}` : '';
+  const site = siteText(finding.site, (s) => codeSpan(shown(s).slice(0, 200)));
+  const fn = typeof finding.fuzz?.function === 'string' && finding.fuzz.function !== '' ? ` through ${codeSpan(shown(finding.fuzz.function).slice(0, 120))}` : '';
   return `${site}${fn}`.trim();
 }
 
-/** The engine's sentence, escaped. */
-const sentenceText = (finding, max) => plain(String(finding.sentence).replace(/^Error: /, ''), max);
+/**
+ * The engine's sentence, escaped. It can quote the repository, and a pattern such as
+ * `@example\.com` reads as a mention of a person, which a backslash may not stop. So
+ * `@name` and `#12` get a zero-width space, as they do for Slack.
+ */
+const sentenceText = (finding, max) =>
+  plain(shown(finding.sentence).replace(/^Error: /, ''), max).replace(/\\([@#])(?=[A-Za-z0-9])/g, '\\$1\u200b');
 
 /** One entry as a list item. Text from the scanned repository is a code span or escaped. */
 function entryLines({ fingerprint, findings }, result) {
@@ -285,7 +290,7 @@ function entryLines({ fingerprint, findings }, result) {
   const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(finding.class)) ? finding.class : 'UNNAMED_CLASS';
   const cwe = /^CWE-[0-9]{1,5}$/.test(String(finding.cwe)) ? ` (${finding.cwe})` : '';
   const place = placeText(finding);
-  const pkg = packageWords(oneLine(findingPackage(finding, result)).slice(0, 200), codeSpan);
+  const pkg = packageWords(shown(findingPackage(finding, result)).slice(0, 200), codeSpan);
   const lines = [`- **${cls}**${cwe}${place ? ` ${place}` : ''}${pkg ? ` ${pkg}` : ''}`, `  Fingerprint \`${fingerprint}\`.`];
   if (findings.length === 1) {
     if (finding.sentence) lines.push(`  ${sentenceText(finding, 500)}`);
@@ -435,7 +440,8 @@ export function commentBody({ result, earlier, runUrl, headSha = '', repository 
     body = write(maxListed, maxRemembered);
     if (body.length <= MAX_BODY) break;
   }
-  return body;
+  // A cut above can leave half of a surrogate pair, which is not text GitHub has to accept.
+  return body.replace(/\p{Cs}/gu, '\ufffd');
 }
 
 /** One GitHub API request. Returns `{ status, json }`; a network failure is `{ status: 0, said }`. */
