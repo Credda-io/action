@@ -674,10 +674,16 @@ describe('an input that is blank, misspelt or of the wrong type', () => {
   });
 });
 
-describe('the step that posts the comment (action.yml)', () => {
+/** The shell of one step of action.yml, as the runner gives it to bash. */
+function stepScript(name) {
   const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
-  const at = yml.indexOf('- name: Post the comment');
-  const script = /\n      run: \|\n((?:        .*\n|\n)+)/.exec(yml.slice(at))[1].replace(/^        /gm, '');
+  const at = yml.indexOf(`- name: ${name}`);
+  assert.ok(at > 0, `step ${name} exists`);
+  return /\n      run: \|\n((?:        .*\n|\n)+)/.exec(yml.slice(at))[1].replace(/^        /gm, '');
+}
+
+describe('the step that posts the comment (action.yml)', () => {
+  const script = stepScript('Post the comment');
   const post = (ghExit) => {
     const root = mkdtempSync(join(tmpdir(), 'credda-post-'));
     roots.push(root);
@@ -711,5 +717,26 @@ describe('a run that gave the customer nothing is not counted', () => {
     assert.equal(failed.status, 1);
     assert.doesNotMatch(failed.stdout, /RECEIPT/);
     assert.equal(receipts(REPORTS).stdout.match(/RECEIPT SOME_OUTCOME/g).length, 1);
+  });
+});
+
+describe('a Linear or Jira destination with only some of its inputs', () => {
+  const run = (set) => runMode('security', writeReport(CLEAN_REPORT), { CREDDA_TRACKER_INPUTS_SET: set });
+  it('names each input that is missing, in the log and on the summary', () => {
+    // The runner leaves a space for each input that is empty.
+    const linear = run(' linear-team-id    ');
+    assert.deepEqual(linear.annotations, ["::warning::Achilles files nothing in Linear: `linear-api-key` is empty. If a secret fills it, check the secret's name, and that this job may read it."]);
+    assert.match(linear.summary, /\*\*Achilles files nothing in Linear: `linear-api-key` is empty\./);
+    assert.match(run('jira-base-url jira-project-key').annotations.join('\n'), /nothing in Jira: `jira-email`, `jira-api-token` are empty\./);
+  });
+  it('says nothing for a destination with every input, or none', () => {
+    for (const set of ['', '     ', 'linear-api-key linear-team-id', 'jira-base-url jira-email jira-api-token jira-project-key']) assert.deepEqual(run(set).annotations, [], set);
+  });
+  it('action.yml passes the name of each input its step needs, and never a value', () => {
+    const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
+    const block = /CREDDA_TRACKER_INPUTS_SET: >-\n((?: {10}.*\n)+)/.exec(yml)[1];
+    for (const name of ['linear-api-key', 'linear-team-id', 'jira-base-url', 'jira-email', 'jira-api-token', 'jira-project-key']) {
+      assert.ok(block.includes(`\${{ inputs.${name} != '' && '${name}' || '' }}`), name);
+    }
   });
 });

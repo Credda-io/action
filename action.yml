@@ -982,6 +982,15 @@ runs:
         # Whether the upload step is on. run.mjs reads it only to say on the summary that code scanning was left
         # alone; the step itself reads the input and `sarif-upload`.
         CREDDA_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        # The NAMES of the Linear and Jira inputs that are set, never a value. Their steps run only when every
+        # input is set, so run.mjs names the one that is missing: most often a secret that is misspelt.
+        CREDDA_TRACKER_INPUTS_SET: >-
+          ${{ inputs.linear-api-key != '' && 'linear-api-key' || '' }}
+          ${{ inputs.linear-team-id != '' && 'linear-team-id' || '' }}
+          ${{ inputs.jira-base-url != '' && 'jira-base-url' || '' }}
+          ${{ inputs.jira-email != '' && 'jira-email' || '' }}
+          ${{ inputs.jira-api-token != '' && 'jira-api-token' || '' }}
+          ${{ inputs.jira-project-key != '' && 'jira-project-key' || '' }}
         # Security mode's pr-comment; run.mjs posts or edits the one comment
         # with GH_TOKEN above, on a pull_request event from the same repository.
         CREDDA_PR_COMMENT: ${{ inputs.pr-comment }}

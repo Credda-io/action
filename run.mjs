@@ -177,6 +177,22 @@ function commentInput(value) {
   return 'false';
 }
 
+/** The inputs each tracker needs. Its step in action.yml runs only when every one is set. */
+const TRACKERS = {
+  Linear: ['linear-api-key', 'linear-team-id'],
+  Jira: ['jira-base-url', 'jira-email', 'jira-api-token', 'jira-project-key'],
+};
+
+/** One line per tracker with some of its inputs set and some empty, which files nothing. `set` is the names that are set. */
+function halfSetTrackers(set) {
+  const names = set.split(/\s+/);
+  return Object.entries(TRACKERS).flatMap(([tracker, needs]) => {
+    const missing = needs.filter((n) => !names.includes(n));
+    if (missing.length === 0 || missing.length === needs.length) return [];
+    return [`Achilles files nothing in ${tracker}: ${missing.map((n) => `\`${n}\``).join(', ')} ${missing.length === 1 ? 'is' : 'are'} empty. If a secret fills it, check the secret's name, and that this job may read it.`];
+  });
+}
+
 const startedAt = Date.now();
 
 const actionRoot = resolve(env('CREDDA_ACTION_ROOT'));
@@ -1252,6 +1268,11 @@ async function security() {
       const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(b.attempt.class)) ? b.attempt.class : 'an unnamed class';
       console.log(`::error::The engine said FIX_PROVEN for ${cls} but ${b.why}. Nothing was proposed for it. This is an Achilles failure.`);
     }
+  }
+
+  for (const line of halfSetTrackers(env('CREDDA_TRACKER_INPUTS_SET', ' '))) {
+    console.log(`::warning::${line}`);
+    writeSummary(`**${line}**\n\n`);
   }
 
   // `pr-comment`: one sticky comment on a pull request, listing only proven
