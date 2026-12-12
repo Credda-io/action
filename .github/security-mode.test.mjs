@@ -732,7 +732,7 @@ describe('an input that is blank, misspelt or of the wrong type', () => {
       assert.equal(r.outputs['security-report-path'], '', v);
       assert.deepEqual(r.annotations, [`::warning::The \`keep-report\` input is "${v}", so it is off. To turn it on, write 'true' in lower case.`]);
     }
-    for (const v of ['', 'false', 'False']) assert.deepEqual(kept(v).annotations, [], v);
+    for (const v of ['', 'false', 'False', 'no', 'off', '0']) assert.deepEqual(kept(v).annotations, [], `${v} is off, and off is what it says`);
   });
   it('open-pull-request: True stays a warning, because a job with no contents: write would turn red at the push', () => {
     const proven = `if (args[0] === 'investigate') writeFileSync(opt('--out'), JSON.stringify({ investigationId: 'i', outcome: 'O', establishedSomething: true, delivery: { deliverable: true, reason: 'r' } })); else process.stdout.write('text\\n');`;

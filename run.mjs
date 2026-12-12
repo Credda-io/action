@@ -160,12 +160,12 @@ const asTyped = (value) => (String(value).trim() === '' ? 'blank' : JSON.stringi
 
 /**
  * An on/off input. Only `true` is on, as it always was: a workflow that says `True` was green with the feature off,
- * and turning it on now could push a branch it may not push, or call a paid model. Anything else that is not false
- * (`True`, `yes`, `1`) stays off and is named, so a feature somebody asked for is never off in silence.
+ * and turning it on now could push a branch it may not push, or call a paid model. Anything else that does not say
+ * off (`True`, `yes`, `1`) stays off and is named, so a feature somebody asked for is never off in silence.
  */
 function onOff(value, input) {
   const said = String(value).trim();
-  if (said !== 'true' && said.toLowerCase() !== 'false') {
+  if (said !== 'true' && !/^(?:false|no|off|0)$/i.test(said)) {
     console.log(`::warning::The \`${input}\` input is ${asTyped(value)}, so it is off. To turn it on, write 'true' in lower case.`);
   }
   return said === 'true';
