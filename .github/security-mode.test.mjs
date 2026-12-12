@@ -569,6 +569,22 @@ describe('code scanning is updated only by a run that tested the code', () => {
     assert.doesNotMatch(r.summary, /Code scanning was not updated/);
     assert.equal(runMode('security', writeReport(CLEAN_REPORT)).outputs['sarif-upload'], 'false', 'no file, no upload');
   });
+  it('a fixed finding closes: the probe that proved it now answers CLEAN, in a package with no function to fuzz', () => {
+    const probe = (verdict) => [{ id: 'PATH_TRAVERSAL', class: 'PATH_TRAVERSAL', verdict, site: { kind: 'package', file: 'package.json' } }];
+    const run = (over) => runMode('security', withSarif({ ...CLEAN_REPORT, fuzz: { functions: 0, calls: 0 }, ...over }), { CREDDA_UPLOAD_SARIF: 'true' });
+    const fixed = run({ probes: probe('CLEAN') });
+    assert.match(fixed.summary, /could not exercise/, 'the reach warning is unchanged');
+    assert.equal(fixed.outputs['sarif-upload'], 'true');
+    assert.doesNotMatch(fixed.summary, /Code scanning was not updated/);
+    for (const verdict of ['ABSTAINED', 'TIMED_OUT', 'CRASHED', 'NOT_RUN']) assert.equal(run({ probes: probe(verdict) }).outputs['sarif-upload'], 'false', verdict);
+    assert.equal(run({ probes: probe('CLEAN'), installed: false }).outputs['sarif-upload'], 'false', 'a failed install');
+    assert.equal(run({ probes: [{ ...probe('CLEAN')[0], site: { kind: 'source', file: 'a.js', line: 1 } }] }).outputs['sarif-upload'], 'false', 'a pattern read from source');
+  });
+  it('a workspace: no package exercised uploads nothing, some exercised uploads', () => {
+    const ws = (exercised) => ({ ...CLEAN_REPORT, installed: false, workspaceScan: { total: 2, considered: 2, scanned: 2, exercised, cap: 10, notTested: exercised === 0 ? ['a', 'b'] : ['b'], overCap: [] }, packages: [{ path: 'a', scope: 'full' }, { path: 'b', scope: 'full' }] });
+    assert.equal(runMode('security', withSarif(ws(0)), { CREDDA_UPLOAD_SARIF: 'true' }).outputs['sarif-upload'], 'false');
+    assert.equal(runMode('security', withSarif(ws(1)), { CREDDA_UPLOAD_SARIF: 'true' }).outputs['sarif-upload'], 'true');
+  });
   it('the upload step reads that answer', () => {
     const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
     const at = yml.indexOf('- name: Upload proven findings to code scanning');

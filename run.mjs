@@ -134,6 +134,7 @@ import {
   summaryLead,
   unprovenSection,
   unreadSource,
+  updatesCodeScanning,
   workspaceReach,
 } from './findings.mjs';
 import { prCommentPlan, syncSecurityComment } from './pr-comment.mjs';
@@ -1317,12 +1318,13 @@ async function security() {
   output('security-claims', String(securityClaims(result)?.total ?? ''));
   output('sarif-path', existsSync(sarif) ? sarif : '');
   // Read by the upload step. GitHub marks an alert fixed when the next upload does not list it, so a run that
-  // could not exercise the code uploads nothing: its empty file would close alerts nobody tested again.
-  const notExercised = reachWarning(result) !== null;
-  output('sarif-upload', existsSync(sarif) && !notExercised ? 'true' : 'false');
+  // tested nothing uploads nothing: its empty file would close alerts nobody tested again.
+  const tested = updatesCodeScanning(result);
+  output('sarif-upload', existsSync(sarif) && tested ? 'true' : 'false');
   // Lower case first: the step's own `== 'true'` ignores case, so `True` has always uploaded.
-  if (onOff((process.env['CREDDA_UPLOAD_SARIF'] ?? 'false').toLowerCase(), 'upload-sarif') && notExercised) {
-    writeSummary('**Code scanning was not updated.** This run did not exercise your code, and an empty upload would let GitHub mark earlier alerts as fixed. They stay as they were.\n\n');
+  if (onOff((process.env['CREDDA_UPLOAD_SARIF'] ?? 'false').toLowerCase(), 'upload-sarif') && !tested) {
+    writeSummary('**Code scanning was not updated.** This run did not exercise your code, and an empty upload would let GitHub mark earlier alerts as fixed. They stay as they were. ' +
+      'If you removed the code an alert names, dismiss that alert on GitHub: no run can test it again.\n\n');
   }
   // Counted off the engine's own status; empty when `fix` is off.
   const proven = Array.isArray(result.fixes?.attempts) ? result.fixes.attempts.filter((a) => a?.status === 'FIX_PROVEN').length : 0;

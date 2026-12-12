@@ -719,6 +719,18 @@ export function limitedReach(result) {
   return { reasons, said: oneLine(notes[0] ?? probeSaid ?? '') };
 }
 
+/**
+ * Whether this run may replace the repository's results in code scanning. GitHub closes an alert that the next upload
+ * does not list, so a run that tested nothing must not upload. Narrower than limitedReach: a package with no function
+ * to fuzz is still tested by a probe that called it and got an answer, and without an upload its fixed alerts would
+ * stay open for ever.
+ */
+export function updatesCodeScanning(result) {
+  if (limitedReach(result).reasons.length === 0) return true;
+  if (workspaceReach(result) !== null || result?.installed === false) return false;
+  return (plainProbes(result) ?? []).some((p) => p?.site?.kind === 'package' && ['CLEAN', 'CLAIMED', 'REFUSED', 'UNPROVEN'].includes(p?.verdict));
+}
+
 /** The warning, as plain sentences of this action's own plus the engine's words. `said` is untrusted: escape it for the format. */
 export function reachWarning(result) {
   const { reasons, said } = limitedReach(result);
