@@ -22,7 +22,8 @@ Nothing yet.
 - **Not covered yet, so never reported as a finding:** slow regular
   expressions, credentials sent across a redirect, signature and
   certificate-chain verification bypass, SSRF, reflected XSS, path traversal that
-  only reads, fuzz findings, and every class in Python packages. These probes
+  only reads, any hit made through an MCP tool, fuzz findings, and every class in
+  Python packages. These probes
   still run. A hit has the verdict `CLAIMED`, or `REFUSED` when a witness
   checked it and it did not hold, in `security.json`. The job summary counts both as
   "with a verdict this action does not know". A fuzz hit is listed under
