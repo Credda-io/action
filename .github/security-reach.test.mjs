@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { alsoThroughText, codeSpan, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityCounts, unprovenSection } from '../findings.mjs';
+import { alsoThroughText, CANNOT_PROVE, claimsSection, codeSpan, FUZZ_CLAIM, limitedReach, partialReach, ranText, reachRecord, reachSection, reachSummaryText, reachWarning, securityClaims, securityCounts, unprovenSection } from '../findings.mjs';
 import { readFindings, slackMessage } from '../integrations.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -101,7 +101,7 @@ describe('What this run reached', () => {
 describe('security-reach and the Slack line', () => {
   it('numbers and two booleans, on one line', () => {
     const value = JSON.stringify(reachRecord(fixture('ts-loaded')));
-    assert.equal(value, '{"limited":false,"functions":36,"probes":{"proven":0,"clean":18,"abstained":5,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":{"loaded":12,"failed":0},"partial":false,"packages":null}');
+    assert.equal(value, '{"limited":false,"functions":36,"probes":{"proven":0,"claimed":0,"refused":0,"clean":18,"abstained":5,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":{"loaded":12,"failed":0},"partial":false,"packages":null}');
   });
   it('the Slack line counts what ran', () => {
     assert.equal(reachSummaryText(fixture('flat-clean')), 'Reached: 6 probes (1 clean, 5 abstained); 2 exported functions fuzzed, 638010 calls.');
@@ -310,5 +310,101 @@ describe('engine v0.1.21 fields', () => {
     assert.ok(!reachSection(python({}, { dataFilesCopied: { files: 0, entries: [], skipped: ['x'], capped: false } })).some((l) => l.startsWith('- Python data files')));
     // mkdocs, 2026-11-30: the probe finding is kept and the fuzz proofs fold into it, so there is alsoThrough and no fuzz.
     assert.equal(alsoThroughText({ id: 'UNSAFE_DESERIALIZATION@py:deserialization', alsoThrough: [{ function: 'mkdocs.utils.yaml_load', root: 'mkdocs/utils/yaml.py:yaml_load' }] }, codeSpan), 'The same defect was also reached through `mkdocs.utils.yaml_load`. It is listed once.');
+  });
+});
+
+describe('claims (engine v0.1.31: CLAIMED and REFUSED)', () => {
+  const site = { kind: 'package', file: 'package.json' };
+  const probe = (cls, verdict, language = 'javascript') => ({ id: `${cls}${language}${verdict}`, class: cls, verdict, language, site, said: '' });
+  // The reason texts are the engine's own, from reproducerDropReason in core dd03c99e.
+  const claimedHit = (kind) => ({ kind, target: 'parse', iteration: 1, reason: 'the reproducer claimed the hit again in a fresh container, and no witness covers a fuzz reproducer yet, so it is not a finding (CLAIMED: x)' });
+  const report = () => ({
+    engineVersion: '0.1.31',
+    installed: true,
+    findings: [],
+    probes: [
+      probe('REGEX_BLOWUP', 'CLAIMED'),
+      { ...probe('REGEX_BLOWUP', 'CLAIMED'), id: 'REGEX_BLOWUP@src/a.js:3' },
+      probe('SSRF', 'CLAIMED', 'python'),
+      probe('PROTOTYPE_POLLUTION', 'REFUSED'),
+      probe('ARCHIVE_TRAVERSAL', 'CLEAN'),
+    ],
+    fuzz: {
+      functions: 2, calls: 10, hits: 3, proven: 0,
+      dropped: [claimedHit('slow'), claimedHit('oom'), { kind: 'recursion', target: 'parse', iteration: 2, reason: 'the reproducer did not trigger again in a fresh container (CLEAN: Not reproduced)' }],
+    },
+  });
+
+  it('counts claims and refused claims per class, names Python, and leaves out a fuzz hit that did not fire again', () => {
+    assert.deepEqual(securityClaims(report()), {
+      total: 5,
+      claimed: [['REGEX_BLOWUP', 2], ['SSRF (Python)', 1], ['fuzzer: slow input', 1], ['fuzzer: memory exhaustion', 1]],
+      refused: [['PROTOTYPE_POLLUTION', 1]],
+    });
+  });
+  it('the engine wording and coverage this action relies on were read from the engine it ships', () => {
+    // An engine bump fails here on purpose. Before changing the version, read in that engine's source
+    // (core packages/repository/src/probe-verdict.ts): reproducerDropReason() for the sentence below, and
+    // WITNESSABLE_CLASSES for CANNOT_PROVE. If `fuzz.dropped[]` has a `verdict` by then, read that instead.
+    const lock = JSON.parse(readFileSync(join(ROOT, 'engine.lock.json'), 'utf8'));
+    assert.equal(lock.version, 'v0.1.31', 'the engine changed: check FUZZ_CLAIM and CANNOT_PROVE against it, then update this line');
+    const sentence = 'the reproducer claimed the hit again in a fresh container, and no witness covers a fuzz reproducer yet, so it is not a finding (CLAIMED: x)';
+    assert.equal(claimedHit('slow').reason, sentence);
+    assert.ok(sentence.startsWith(FUZZ_CLAIM));
+  });
+  it('a report with no probe list has no count, never zero', () => {
+    assert.equal(securityClaims({ findings: [] }), null);
+  });
+  it('a class or a fuzz kind with markup in it is never printed', () => {
+    const r = report();
+    r.probes = [probe('<b>X</b>\n::error::', 'CLAIMED')];
+    r.fuzz.dropped = [claimedHit('constructor')];
+    assert.deepEqual(securityClaims(r).claimed, [['UNNAMED_CLASS', 1], ['fuzzer: other', 1]]);
+  });
+  it('the summary says what each verdict means, and never "a verdict this action does not know"', () => {
+    const text = reachSection(report()).join('\n');
+    assert.match(text, /0 proven, 3 claimed, 1 refused, 1 clean/);
+    assert.match(text, /- Claimed: the probe says it succeeded, and nothing independent confirmed it\./);
+    assert.match(text, /- Refused: the probe claimed a success/);
+    assert.doesNotMatch(text, /does not know/);
+  });
+  it('a claim or a refused claim reached the code, so reach is not limited', () => {
+    for (const verdict of ['CLAIMED', 'REFUSED']) {
+      assert.deepEqual(limitedReach({ findings: [], probes: [probe('X', verdict)], fuzz: { functions: 1 } }).reasons, []);
+    }
+  });
+  it('run.mjs: security-claims holds the claims, security-findings stays 0, and nothing says "No exploit succeeded"', () => {
+    const r = runSecurity(report(), false);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.outputs['security-claims'], '5');
+    assert.equal(r.outputs['security-findings'], '0');
+    assert.deepEqual(JSON.parse(r.outputs['security-reach']).probes, { proven: 0, claimed: 3, refused: 1, clean: 1, abstained: 0, timedOut: 0, crashed: 0, notRun: 0 });
+    assert.ok(r.summary.includes('No finding was proven. 5 claims were not confirmed'), r.summary);
+    assert.doesNotMatch(r.summary, /No exploit succeeded/);
+    assert.ok(r.summary.includes('### 5 claims, not counted as findings'));
+    assert.ok(r.summary.includes('- REGEX_BLOWUP: 2\n- SSRF (Python): 1'));
+    assert.ok(r.summary.includes('### 1 refused claim\n'));
+  });
+  it('run.mjs: a run with no claim still says a green job is not a full pass, and lists what cannot be proven', () => {
+    const r = runSecurity(fixture('ts-loaded'), false);
+    assert.equal(r.outputs['security-claims'], '0');
+    assert.ok(r.summary.includes(`**A green job is not a full pass.** Achilles cannot report these as proven yet, only as claims: ${CANNOT_PROVE}.`));
+    assert.match(CANNOT_PROVE, /every class in Python$/);
+    assert.doesNotMatch(r.summary, /not counted as findings/);
+    assert.equal(claimsSection({ findings: [] }).length, 2);
+  });
+  it('run.mjs: no probe list leaves security-claims empty', () => {
+    assert.equal(runSecurity({ findings: [] }, false).outputs['security-claims'], '');
+  });
+  it('Slack gives the number of claims and does not say no exploit succeeded', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'credda-reach-')), 'security.json');
+    roots.push(join(file, '..'));
+    writeFileSync(file, JSON.stringify(report()));
+    const loaded = readFindings(file);
+    assert.equal(loaded.claims, 5);
+    const m = JSON.stringify(slackMessage({ repository: 'acme/widgets', mode: 'security', outcome: '', runUrl: null, findings: [], unprovenCount: 0, statedFindings: 0, ...loaded }));
+    assert.match(m, /No finding was proven in acme\/widgets/);
+    assert.match(m, /5 claim\(s\), not findings/);
+    assert.doesNotMatch(m, /No exploit succeeded/);
   });
 });

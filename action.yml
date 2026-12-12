@@ -205,10 +205,11 @@ inputs:
     # cannot write. See README.md, "Sweep mode".
     #
     # 'security' runs Credda's exploit probes against the repository's own code
-    # and reports only what an exploit proved: prototype pollution, regex
-    # blow-up, archive and path traversal, credentials sent across a redirect,
-    # signature or certificate-chain bypass, and what a short fuzz of the
-    # exported functions proves again in a fresh container. The package is
+    # and calls a finding proven only when a separate witness run confirmed it:
+    # prototype pollution, archive traversal, path traversal that writes a file,
+    # and injection with `extra-probes`, in JavaScript and TypeScript. Every other
+    # class, every fuzz hit and everything in Python is checked and reported only
+    # as a claim (`security-claims`). The package is
     # installed in a container (npm with install scripts off; pip has no such
     # switch), and every probe runs in a container with no network.
     # By default nothing is posted: findings go to the job summary and, unless
@@ -245,8 +246,9 @@ inputs:
       In security mode, a comma-separated list of extra probe classes to run:
       injection (injection to execution, JavaScript and Python), ssrf
       (server-side request forgery, JavaScript and Python) and xss (reflected
-      cross-site scripting, JavaScript). These classes are newer. Each still
-      reports only what an exploit proved. injection and ssrf need engine
+      cross-site scripting, JavaScript). These classes are newer. Only injection
+      in JavaScript and TypeScript can be reported as proven; the rest are
+      reported as claims. injection and ssrf need engine
       v0.1.18 or later, and xss needs v0.1.19 or later; a class the engine does
       not have is shown as not available in this engine. An unknown name fails
       the job. Empty (the default) runs none of them. Ignored by the other modes.
@@ -712,10 +714,19 @@ inputs:
 outputs:
   security-findings:
     description: >-
-      In security mode, how many findings an exploit proved. Only proven
-      findings are counted, so this is safe to gate a merge on. Empty in the
-      other modes.
+      In security mode, how many findings were proven. A count above zero is
+      safe to block a merge on. A count of zero is not a full pass: some classes,
+      and every class in Python, can only be reported as claims (see
+      security-claims). Empty in the other modes.
     value: ${{ steps.credda.outputs.security-findings }}
+  security-claims:
+    description: >-
+      In security mode, how many probe successes and fuzzer hits nothing
+      independent confirmed. A claim is not a finding, and many are wrong: on our
+      npm scorecard 12 of 29 claims also fired on versions that were already
+      fixed (engine 0b178cfe, 2026-12-07, one run per mode). Do not gate a merge
+      on it blindly. The job summary counts them by class. Empty in the other modes, and when the engine listed no probes.
+    value: ${{ steps.credda.outputs.security-claims }}
   sarif-path:
     description: In security mode, absolute path of the SARIF file on the runner.
     value: ${{ steps.credda.outputs.sarif-path }}

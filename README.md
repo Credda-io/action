@@ -172,11 +172,12 @@ run. The witness does not cover every class yet, so coverage has two parts
 | **Checked, reported only as claims** | every class | Python |
 
 **A claim is not a finding.** The probe says it succeeded, and nothing
-independent confirmed it. Claims are not in `security-findings`, not in code
-scanning and not listed on the job summary. They are in `security.json`, as
-probes with the verdict `CLAIMED`; a fuzz hit is under `dropped` in the fuzz
-record. Set `keep-report: 'true'` to keep that file. `REFUSED` means a witness
-checked a claim and it did not hold.
+independent confirmed it. Claims are not in `security-findings` and not in code
+scanning. The job summary counts them by class, and the `security-claims` output
+holds the total. Where each one is, is in `security.json`, as probes with the
+verdict `CLAIMED`; a fuzz hit is under `dropped` in the fuzz record. Set
+`keep-report: 'true'` to keep that file. `REFUSED` means a witness checked a claim
+and it did not hold. Refused claims are counted apart, never in `security-claims`.
 
 The fuzzer calls the package's exported functions for about a minute. The probes
 read JavaScript and TypeScript packages, and Python packages with a manifest at
@@ -234,9 +235,14 @@ jobs:
 The job stays green whatever is found. The `security-findings` output counts
 only proven findings. A count above zero is safe to block a merge on. **A count
 of zero is not a full pass:** it says nothing about the classes in the second
-part of the table above, or about Python. The job goes red only when the probes
-could not run, because a count of zero from a run that never happened would read
-exactly like a clean repository.
+part of the table above, or about Python. Every job summary says so. The job goes
+red only when the probes could not run, because a count of zero from a run that
+never happened would read exactly like a clean repository.
+
+**Do not gate a merge on `security-claims` blindly.** On our npm scorecard, 12 of
+29 claims also fired on versions that were already fixed (engine `0b178cfe`,
+2026-12-07, one run per mode, npm packages only). Use it to decide what a person
+should look at.
 
 #### What this run reached
 
@@ -253,8 +259,9 @@ engine wrote nothing for is left out.
   nothing about that class.
 - *Timed out*, *crashed* and *not run* also say nothing about that class. A
   crash is a failure of Achilles.
-- *With a verdict this action does not know* counts claims (`CLAIMED`) and
-  refused claims (`REFUSED`). Neither is a finding, and neither is clean.
+- *Claimed* means the probe says it succeeded and nothing independent confirmed
+  it. *Refused* means a witness checked the claim and it did not hold. Neither is
+  a finding, and neither is clean.
 
 The section also lists what the engine marked *NOT TESTED*, with the engine's
 reason: a language whose package was never loaded (`untested`, engine v0.1.19
@@ -278,7 +285,7 @@ A workspace report has its own rule. See *Monorepos*.
 The same facts are in the `security-reach` output as one line of JSON:
 
 ```json
-{"limited":false,"functions":36,"probes":{"proven":0,"clean":18,"abstained":5,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":{"loaded":12,"failed":0},"partial":false,"packages":null}
+{"limited":false,"functions":36,"probes":{"proven":0,"claimed":0,"refused":0,"clean":18,"abstained":5,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":{"loaded":12,"failed":0},"partial":false,"packages":null}
 ```
 
 - `limited` is the rule above: nothing proven, and the code could not be
@@ -433,11 +440,11 @@ The engine keeps three newer probe classes behind flags, each off by default.
 
 These classes are newer than the others. Only `injection` in JavaScript and
 TypeScript can be reported as proven. `ssrf`, `xss` and every Python probe are
-reported only as claims (see *Security mode*). The job summary gets an *Extra probe classes* section with one
-line per name: how many of its probes ran, or that no probe of the class applied
-to this repository. When the engine is older than the class, the line says it is
-not available in this engine, so a missing class never reads as a clean result.
-An unknown name fails the job.
+reported only as claims (see *Security mode*). The job summary gets an *Extra
+probe classes* section with one line per name: how many of its probes ran, or
+that no probe of the class applied to this repository. When the engine is older
+than the class, the line says it is not available in this engine, so a missing
+class never reads as a clean result. An unknown name fails the job.
 
 #### Proposing fixes: `fix`
 
@@ -921,6 +928,7 @@ If you have pinned either input explicitly, nothing here affects you.
 | Output | Mode | Value |
 | --- | --- | --- |
 | `security-findings` | security | How many findings were proven. Claims are not counted, so `0` says nothing about the classes that can only be reported as claims. See *Security mode*. |
+| `security-claims` | security | How many probe successes and fuzzer hits nothing independent confirmed. Not findings, and many are wrong: 12 of 29 fired on already fixed versions on our npm scorecard. See *Security mode* before you gate on it. Empty when the engine listed no probes. |
 | `sarif-path` | security | Absolute path of the SARIF file on the runner. |
 | `security-fixes` | security | With `fix` on, how many fixes the check-fix gates proved (`FIX_PROVEN`). Empty when `fix` is off. |
 | `fix-patches` | security | With `fix` on, a directory on the runner holding each proven patch and its pull request body, for `actions/upload-artifact`. Empty when no fix was proven. |
@@ -1152,7 +1160,7 @@ jobs:
 **Slack.** One Block Kit message with the repository, the outcome and the
 count of proven findings. In security mode it lists up to 5 proven findings
 (class, CWE, where, one sentence) and links the run. It never carries an
-exploit program. Unproven patterns appear only as a count labelled unproven.
+exploit program. Claims and unproven patterns appear only as labelled counts.
 With `notify-on: findings` (the default) a run that proved nothing sends
 nothing. With `always` that run sends one message saying no exploit succeeded,
 and that this is not an audit. Outside security mode the message follows the

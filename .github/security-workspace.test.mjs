@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { findingPackage, limitedReach, partialReach, reachRecord, reachSection, reachWarning, workspaceReach } from '../findings.mjs';
+import { claimsSection, findingPackage, limitedReach, partialReach, reachRecord, reachSection, reachWarning, workspaceReach } from '../findings.mjs';
 import { deliverJira, deliverLinear, fingerprint, jiraDescription, linearDescription, readFindings, slackMessage } from '../integrations.mjs';
 import { fixesSummary } from '../security-fix.mjs';
 
@@ -103,13 +103,13 @@ function noneExercised() {
 describe('the limited and partial rules on a workspace report', () => {
   it('the three real workspaces: some packages exercised, so partial and never limited', () => {
     assert.equal(JSON.stringify(reachRecord(workspace('zod'))),
-      '{"limited":false,"functions":64,"probes":{"proven":0,"clean":106,"abstained":48,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":null,"partial":true,' +
+      '{"limited":false,"functions":64,"probes":{"proven":0,"claimed":0,"refused":0,"clean":106,"abstained":48,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":null,"partial":true,' +
       '"packages":{"found":8,"scanned":8,"exercised":1,"notTested":7,"overCap":0}}');
     assert.equal(JSON.stringify(reachRecord(workspace('changesets'))),
-      '{"limited":false,"functions":14,"probes":{"proven":0,"clean":50,"abstained":55,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":null,"partial":true,' +
+      '{"limited":false,"functions":14,"probes":{"proven":0,"claimed":0,"refused":0,"clean":50,"abstained":55,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":null,"partial":true,' +
       '"packages":{"found":24,"scanned":10,"exercised":5,"notTested":5,"overCap":14}}');
     assert.equal(JSON.stringify(reachRecord(workspace('material-ui'))),
-      '{"limited":false,"functions":21,"probes":{"proven":2,"clean":505,"abstained":57,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":null,"partial":true,' +
+      '{"limited":false,"functions":21,"probes":{"proven":2,"claimed":0,"refused":0,"clean":505,"abstained":57,"timedOut":0,"crashed":0,"notRun":0},"sourceFiles":null,"partial":true,' +
       '"packages":{"found":30,"scanned":10,"exercised":3,"notTested":7,"overCap":20}}');
   });
 
@@ -260,10 +260,17 @@ describe('a report of one package', () => {
     'security-fix/model/security.json': 'e4e2cb5fe81800da48d1e1f0083acf9fe16f458d2a8962a6254786d04d674191',
   };
   for (const [path, hash] of Object.entries(BEFORE)) {
-    it(`${path}: the job summary is byte-identical to before`, () => {
+    it(`${path}: the job summary is byte-identical to before, apart from the two lines about what proven means`, () => {
       const r = runSecurity(single(path));
       assert.equal(r.status, 0, r.stderr);
-      assert.equal(createHash('sha256').update(r.summary).digest('hex'), hash);
+      // Added with `security-claims`: the line on what cannot be proven, always, and what Proven means. No claim is in these reports.
+      const added = claimsSection({ probes: [] }).join('\n');
+      assert.equal(r.summary.split(added).length, 2, r.summary);
+      const before = r.summary.replace(`${added}\n`, '').replace(
+        'Proven: an exploit succeeded and a separate witness run confirmed it. Only these are findings.',
+        'Proven: an exploit ran and printed its own finding. Only these are findings.',
+      );
+      assert.equal(createHash('sha256').update(before).digest('hex'), hash);
     });
   }
 

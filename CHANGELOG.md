@@ -6,7 +6,22 @@ section is live on `@v1` from that date (UTC).
 
 ## Unreleased
 
-Nothing yet.
+Not on `@v1` yet.
+
+### Added: the `security-claims` output, and claims named on the job summary
+
+- **Before:** the job summary counted claims as "with a verdict this action does
+  not know", and no output held them.
+- **Now:** the job summary counts claims and refused claims by class. Every
+  security summary has one line listing what cannot be reported as proven yet, so
+  a green job is not read as a full pass. `security-claims` holds the number of
+  claims, `security-reach` counts `claimed` and `refused` probes, and Slack gives
+  the number of claims. `security-findings` is unchanged.
+- **Reach:** a probe that ended in a claim or a refused claim now counts as having
+  reached your code, so `security-reach` says `limited` less often.
+- **What to do:** nothing. Do not gate a merge on `security-claims` blindly: on our
+  npm scorecard 12 of 29 claims also fired on versions that were already fixed
+  (engine `0b178cfe`, 2026-12-07, one run per mode).
 
 ## 2026-12-12: engine v0.1.31
 

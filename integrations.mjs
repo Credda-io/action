@@ -29,12 +29,13 @@ import {
   fixFor,
   markdownText,
   missedText,
-  NOTHING_PROVEN,
+  nothingProvenText,
   oneLine,
   packageWords,
   ranText,
   reachSummaryText,
   reachWarning,
+  securityClaims,
   securityCounts,
   siteText,
   workspaceReach,
@@ -157,6 +158,7 @@ export function readFindings(path, deliveryPath = '') {
     unproven: Array.isArray(parsed.unproven) ? parsed.unproven.length : 0,
     probes,
     fuzzed,
+    claims: securityClaims(parsed)?.total ?? 0,
     reach: reachSummaryText(parsed),
     warning: reachWarning(parsed),
     // A workspace report's "Credda exercised 3 of 30 packages", with the ones it did not (untrusted text), or null.
@@ -223,7 +225,7 @@ const slackText = (raw, max) => {
  * `reach` is findings.mjs's one line of counts and `warning` its reachWarning, so
  * a run that could not exercise the code never posts as "No exploit succeeded".
  */
-export function slackMessage({ repository, mode, outcome, runUrl, findings, unprovenCount, statedFindings, probes = 0, fuzzed = 0, reach = '', warning = null, workspace = null }) {
+export function slackMessage({ repository, mode, outcome, runUrl, findings, unprovenCount, statedFindings, probes = 0, fuzzed = 0, claims = 0, reach = '', warning = null, workspace = null }) {
   const security = mode === 'security';
   const count = security ? findings.length : statedFindings;
   const limited = security && count === 0 && warning !== null;
@@ -236,7 +238,9 @@ export function slackMessage({ repository, mode, outcome, runUrl, findings, unpr
         ? `Credda could not exercise the code in ${repository}`
         : partial
           ? `${workspace.lead.replace(/\.$/, '')} in ${repository}`
-          : `No exploit succeeded in ${repository}`
+          : claims > 0
+            ? `No finding was proven in ${repository}`
+            : `No exploit succeeded in ${repository}`
     : `Credda ${outcome === '' ? 'ran' : `reached ${outcome}`} in ${repository}`;
   const blocks = [
     { type: 'header', text: { type: 'plain_text', text: cap(headline, 150, '...') } },
@@ -260,7 +264,7 @@ export function slackMessage({ repository, mode, outcome, runUrl, findings, unpr
     blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackText(`${workspace.lead}${missed}`, SLACK_TEXT_LIMIT) } });
   }
   if (security && count === 0) {
-    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackText(`${ranText(probes, fuzzed)}. ${NOTHING_PROVEN}`, SLACK_TEXT_LIMIT) } });
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: slackText(`${ranText(probes, fuzzed)}. ${nothingProvenText(claims)}`, SLACK_TEXT_LIMIT) } });
   }
   for (const f of findings.slice(0, 5)) {
     const head = `*${mrkdwn(f.class)}*${f.cwe ? ` (${mrkdwn(f.cwe)})` : ''}`;
@@ -275,6 +279,9 @@ export function slackMessage({ repository, mode, outcome, runUrl, findings, unpr
   }
   if (security && reach) {
     blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: slackText(reach, SLACK_TEXT_LIMIT) }] });
+  }
+  if (security && claims > 0) {
+    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${claims} claim(s), not findings: nothing independent confirmed them. The job summary counts them by class.` }] });
   }
   if (security && unprovenCount > 0) {
     blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${unprovenCount} unproven pattern(s), not findings: no exploit ran for them.` }] });

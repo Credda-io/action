@@ -23,7 +23,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { codeSpan, findingPackage, NOTHING_PROVEN, oneLine, packageWords, partialReach, plain, reachWarning, siteText } from './findings.mjs';
+import { codeSpan, findingPackage, nothingProvenText, oneLine, packageWords, partialReach, plain, reachWarning, securityClaims, siteText } from './findings.mjs';
 
 /** The hidden first line that names Credda's comment. */
 export const MARKER = '<!-- credda:security -->';
@@ -158,7 +158,7 @@ export function commentBody({ result, earlier, runUrl, headSha }) {
     const warning = reachWarning(result);
     if (warning !== null) lines.push(`**${warning.lead}** ${warning.why}`, '');
     else if (partialReach(result)) lines.push('**Part of what was in scope was not exercised on this run.** The job summary says what.', '');
-    lines.push(NOTHING_PROVEN, '');
+    lines.push(nothingProvenText(securityClaims(result)?.total), '');
   }
   lines.push(`${where}${commit} Credda edits this comment in place on each run.`, '');
   return lines.join('\n');

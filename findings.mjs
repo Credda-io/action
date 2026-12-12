@@ -34,6 +34,13 @@ export const NOTHING_PROVEN =
   'No exploit succeeded. That is not an audit: it says the probes Credda has did not prove a ' +
   'finding in the code they reached.';
 
+/** The same when a probe or the fuzzer claimed something: "No exploit succeeded" would be false there. */
+export function nothingProvenText(claims) {
+  if (!claims) return NOTHING_PROVEN;
+  return `No finding was proven. ${claims} claim${claims === 1 ? ' was' : 's were'} not confirmed, so ${claims === 1 ? 'it is' : 'they are'} not counted as ` +
+    `${claims === 1 ? 'a finding' : 'findings'}, and this is not a pass.`;
+}
+
 /**
  * The findings, the probes that are not fuzz proofs, and how many functions were
  * fuzzed. A fuzz finding is also listed as a probe (id `CLASS@fuzz:fn`), so it is
@@ -136,8 +143,8 @@ export function fixFor(fixes, delivered, findingId) {
  */
 export const EXTRA_PROBES = {
   injection: { cls: 'INJECTION_TO_EXECUTION', env: 'CREDDA_INJECTION_PROBE', since: '0.1.18' },
-  ssrf: { cls: 'SSRF', env: 'CREDDA_SSRF_PROBE', since: '0.1.18' },
-  xss: { cls: 'REFLECTED_XSS', env: 'CREDDA_XSS_PROBE', since: '0.1.19' },
+  ssrf: { cls: 'SSRF', env: 'CREDDA_SSRF_PROBE', since: '0.1.18', claimsOnly: true },
+  xss: { cls: 'REFLECTED_XSS', env: 'CREDDA_XSS_PROBE', since: '0.1.19', claimsOnly: true },
 };
 
 /**
@@ -188,7 +195,7 @@ export function extraProbesLines(names, result) {
     const p = EXTRA_PROBES[name];
     const head = `- \`${name}\` (${p.cls}):`;
     const ran = probes.filter((x) => x?.class === p.cls).length;
-    if (ran > 0) return `${head} ${ran} probe${ran === 1 ? '' : 's'} ran. Only a finding an exploit proved is listed above.`;
+    if (ran > 0) return `${head} ${ran} probe${ran === 1 ? '' : 's'} ran. ${p.claimsOnly ? 'This class can only be reported as a claim, never as proven.' : 'Only a proven finding is listed above.'}`;
     const older = compareVersions(version, p.since);
     if (older === -1) return `${head} not available in this engine (Credda ${version}). It needs v${p.since} or later. Nothing was probed for it.`;
     if (older === null) {
@@ -206,6 +213,8 @@ const whole = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
 /** The verdicts security.json uses, by the key `security-reach` gives them. */
 const VERDICTS = [
   ['PROVEN', 'proven'],
+  ['CLAIMED', 'claimed'],
+  ['REFUSED', 'refused'],
   ['CLEAN', 'clean'],
   ['ABSTAINED', 'abstained'],
   ['TIMED_OUT', 'timedOut'],
@@ -215,7 +224,9 @@ const VERDICTS = [
 
 /** What each verdict says, for the job summary. */
 const VERDICT_MEANING = {
-  proven: 'Proven: an exploit ran and printed its own finding. Only these are findings.',
+  proven: 'Proven: an exploit succeeded and a separate witness run confirmed it. Only these are findings.',
+  claimed: 'Claimed: the probe says it succeeded, and nothing independent confirmed it. Check it by hand. It is not a finding, and it is not clean.',
+  refused: 'Refused: the probe claimed a success, a separate witness run checked it, and it did not hold. It is not a finding, and it is not clean.',
   clean: 'Clean: the probe ran against code it could drive and no exploit succeeded.',
   abstained: 'Abstained: the probe had nothing it could drive or measure, so it says nothing about that class.',
   timedOut: 'Timed out: the probe hit its time limit before a verdict, so it says nothing about that class.',
@@ -223,7 +234,7 @@ const VERDICT_MEANING = {
   notRun: 'Not run: the probe never started, so it says nothing about that class.',
 };
 
-const VERDICT_WORDS = { proven: 'proven', clean: 'clean', abstained: 'abstained', timedOut: 'timed out', crashed: 'crashed', notRun: 'not run' };
+const VERDICT_WORDS = { proven: 'proven', claimed: 'claimed', refused: 'refused', clean: 'clean', abstained: 'abstained', timedOut: 'timed out', crashed: 'crashed', notRun: 'not run' };
 
 /** The probes that are not fuzz proofs, as securityCounts counts them, or null when security.json has no list. */
 const plainProbes = (result) => (Array.isArray(result?.probes) ? result.probes.filter((p) => !String(p?.id).includes('@fuzz:')) : null);
@@ -232,13 +243,87 @@ const plainProbes = (result) => (Array.isArray(result?.probes) ? result.probes.f
 function probeVerdicts(result) {
   const probes = plainProbes(result);
   if (probes === null) return null;
-  const counts = { attempted: probes.length, proven: 0, clean: 0, abstained: 0, timedOut: 0, crashed: 0, notRun: 0, other: 0, package: 0, source: 0 };
+  const counts = { attempted: probes.length, proven: 0, claimed: 0, refused: 0, clean: 0, abstained: 0, timedOut: 0, crashed: 0, notRun: 0, other: 0, package: 0, source: 0 };
   for (const p of probes) {
     if (p?.site?.kind === 'package' || p?.site?.kind === 'source') counts[p.site.kind] += 1;
     const hit = VERDICTS.find(([v]) => v === p?.verdict);
     counts[hit ? hit[1] : 'other'] += 1;
   }
   return counts;
+}
+
+/**
+ * How the engine starts the reason of a fuzz hit that fired again in a fresh
+ * container and stopped at a claim (`reproducerDropReason` in core's
+ * packages/repository/src/probe-verdict.ts). A dropped hit with any other reason
+ * did not fire again, so it is not a claim.
+ *
+ * READING A SENTENCE IS A STOPGAP. The engine knows the verdict and drops it:
+ * `fuzz.dropped[]` has `kind`, `target`, `iteration` and `reason` only. The fix is
+ * an added `verdict` on each dropped hit (CLAIMED, CLEAN, ...), read here instead.
+ * Until then security-reach.test.mjs pins the engine's whole sentence and the
+ * engine version it was read from, so an engine bump fails there, not silently.
+ */
+export const FUZZ_CLAIM = 'the reproducer claimed the hit again in a fresh container';
+
+/** What each fuzz hit kind is called on the job summary. */
+const FUZZ_KIND_WORDS = { pollution: 'prototype pollution', recursion: 'uncontrolled recursion', slow: 'slow input', oom: 'memory exhaustion' };
+
+/**
+ * What the run claimed and did not prove, counted per class: `claimed` probes
+ * and fuzz hits, and `refused` probes. `total` is the claimed ones only, and is
+ * the `security-claims` output. Null when security.json has no probe list, so a
+ * missing list never reads as zero claims. Names are engine tokens or fixed text.
+ */
+export function securityClaims(result) {
+  const probes = plainProbes(result);
+  if (probes === null) return null;
+  const claimed = new Map();
+  const refused = new Map();
+  const add = (map, label) => map.set(label, (map.get(label) ?? 0) + 1);
+  for (const p of probes) {
+    const map = p?.verdict === 'CLAIMED' ? claimed : p?.verdict === 'REFUSED' ? refused : null;
+    if (map === null) continue;
+    const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(p.class)) ? p.class : 'UNNAMED_CLASS';
+    add(map, `${cls}${p.language === 'python' ? ' (Python)' : ''}`);
+  }
+  for (const [label, z] of fuzzRecords(result)) {
+    for (const d of Array.isArray(z.dropped) ? z.dropped : []) {
+      if (!String(d?.reason ?? '').startsWith(FUZZ_CLAIM)) continue;
+      const kind = Object.hasOwn(FUZZ_KIND_WORDS, d.kind) ? FUZZ_KIND_WORDS[d.kind] : 'other';
+      add(claimed, `fuzzer: ${kind}${label === 'Fuzzing' ? '' : ' (Python)'}`);
+    }
+  }
+  return { total: [...claimed.values()].reduce((a, b) => a + b, 0), claimed: [...claimed], refused: [...refused] };
+}
+
+/** What no run of this engine can report as proven. The witness in engine v0.1.31 does not cover it. Update it with the engine. */
+export const CANNOT_PROVE =
+  'slow regular expressions, credentials sent across a redirect, signature and certificate-chain verification bypass, ' +
+  'server-side request forgery, reflected cross-site scripting, path traversal that only reads, anything reached through an MCP tool, fuzzer hits, and every class in Python';
+
+/**
+ * The job summary's claims: a count per class of what was claimed and what was
+ * refused, when there is any, then always the line that says what cannot be
+ * proven, so a green job with no finding is not read as a full pass.
+ */
+export function claimsSection(result) {
+  const c = securityClaims(result);
+  const lines = [];
+  if (c !== null && c.total > 0) {
+    lines.push(`### ${c.total} claim${c.total === 1 ? '' : 's'}, not counted as findings`, '');
+    lines.push('A probe or the fuzzer says it succeeded, and nothing independent confirmed it. Check these by hand.', '');
+    lines.push(...c.claimed.map(([label, n]) => `- ${label}: ${n}`), '');
+    lines.push("Set `keep-report: 'true'` to keep `security.json`, which says where each one is.", '');
+  }
+  if (c !== null && c.refused.length > 0) {
+    const n = c.refused.reduce((a, [, k]) => a + k, 0);
+    lines.push(`### ${n} refused claim${n === 1 ? '' : 's'}`, '');
+    lines.push('A probe claimed a success, a separate witness run checked it, and it did not hold.', '');
+    lines.push(...c.refused.map(([label, k]) => `- ${label}: ${k}`), '');
+  }
+  lines.push(`**A green job is not a full pass.** Achilles cannot report these as proven yet, only as claims: ${CANNOT_PROVE}.`, '');
+  return lines;
 }
 
 /** The fuzz records security.json has (JavaScript, Python), each with its label. */
@@ -369,8 +454,9 @@ export function partialReach(result) {
  *   2. security.json has a fuzz record (`fuzz` or `pythonFuzz`) and their
  *      `functions` add up to 0: no exported function was fuzzed.
  *   3. at least one probe drives the package through its manifest
- *      (`site.kind` is `package`, fuzz proofs aside) and none of them ended
- *      CLEAN: every one abstained, timed out, crashed or did not run.
+ *      (`site.kind` is `package`, fuzz proofs aside) and none of them reached
+ *      an answer (CLEAN, CLAIMED or REFUSED): every one abstained, timed out,
+ *      crashed or did not run.
  *   4. a source-load record (`fuzz.reach` or `python.reach`) imported nothing.
  *   5. no probe ran and no function was fuzzed.
  * A field that is absent is not evidence either way, so an older engine is
@@ -393,7 +479,7 @@ export function limitedReach(result) {
   if (records.length > 0 && fuzzed === 0) reasons.push('no exported function could be fuzzed');
   const probes = plainProbes(result) ?? [];
   const driving = probes.filter((p) => p?.site?.kind === 'package');
-  if (driving.length > 0 && !driving.some((p) => p?.verdict === 'CLEAN')) {
+  if (driving.length > 0 && !driving.some((p) => ['CLEAN', 'CLAIMED', 'REFUSED'].includes(p?.verdict))) {
     reasons.push(`none of the ${driving.length} probe${driving.length === 1 ? '' : 's'} that call the package's exports found code ${driving.length === 1 ? 'it' : 'they'} could drive`);
   }
   for (const r of [result?.fuzz?.reach, result?.python?.reach]) {
@@ -435,7 +521,7 @@ export function reachRecord(result) {
   return {
     limited: limitedReach(result).reasons.length > 0,
     functions: fns.length > 0 && fns.every((n) => n !== null) ? fns.reduce((a, b) => a + b, 0) : null,
-    probes: v === null ? null : { proven: v.proven, clean: v.clean, abstained: v.abstained, timedOut: v.timedOut, crashed: v.crashed, notRun: v.notRun },
+    probes: v === null ? null : { proven: v.proven, claimed: v.claimed, refused: v.refused, clean: v.clean, abstained: v.abstained, timedOut: v.timedOut, crashed: v.crashed, notRun: v.notRun },
     sourceFiles: r && typeof r === 'object' ? { loaded: whole(r.filesLoaded), failed: Array.isArray(r.failed) ? r.failed.length : null } : null,
     partial: partialReach(result),
     packages: w === null ? null : { found: w.found, scanned: w.scanned, exercised: w.exercised, notTested: w.notTested?.length ?? null, overCap: w.overCap?.length ?? null },
@@ -540,7 +626,8 @@ function fuzzSentence(label, z) {
 /** The probes as one sentence, or null when security.json has no list. */
 function probesSentence(v) {
   if (v === null) return null;
-  const parts = VERDICTS.map(([, k]) => `${v[k]} ${VERDICT_WORDS[k]}`);
+  // Claimed and refused are named only when there are some: most runs have none.
+  const parts = VERDICTS.filter(([, k]) => v[k] > 0 || (k !== 'claimed' && k !== 'refused')).map(([, k]) => `${v[k]} ${VERDICT_WORDS[k]}`);
   if (v.other > 0) parts.push(`${v.other} with a verdict this action does not know`);
   const where = [
     v.package > 0 ? `${v.package} through the package's exports` : '',
