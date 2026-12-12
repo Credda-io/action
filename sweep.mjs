@@ -134,9 +134,9 @@ export async function sweep(ctx) {
       /* not an event this version writes */
     }
   }
-  const unread = unreadSource(finished);
+  const unread = unreadSource(finished, readdirSync(workspace));
   if (unread.nothing) {
-    console.log('::warning::Achilles read no source file, so it checked nothing. This job is green, and it is not a pass. Check that actions/checkout ran before this action.');
+    console.log('::warning::The workspace is empty, so Achilles checked nothing. This job is green, and it is not a pass. Check that actions/checkout ran before this action.');
   }
 
   // Every regular file the discovery wrote is a candidate report. Sorted so the

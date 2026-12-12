@@ -10,25 +10,30 @@ export const LINE_BREAK = /\r\n|\r|\n/;
 export const oneLine = (text) => String(text ?? '').split(LINE_BREAK)[0];
 
 /**
- * What a discovery walk did not read, from the engine's `discovery.finished` event: `nothing` when it read no
- * file at all, and `lines` for the job summary. A field the engine did not write says nothing.
+ * What a discovery walk did not read, from the engine's `discovery.finished` event: `nothing` when there was no
+ * checkout to read (`names` is what the workspace holds), and `lines` for the job summary. A field the engine did
+ * not write says nothing. `filesRead` counts JavaScript and TypeScript only: the engine reads Python, Go and other
+ * languages too and does not count them, so 0 with a checkout is never "checked nothing".
  */
-export function unreadSource(finished) {
+export function unreadSource(finished, names) {
   const read = Number.isInteger(finished?.filesRead) ? finished.filesRead : null;
   const unread = Number.isInteger(finished?.filesUnread) ? finished.filesUnread : 0;
+  const nothing = read === 0 && names.every((name) => name === '.git');
   const lines = [];
-  if (read === 0) {
-    lines.push('**Achilles read no source file, so it checked nothing.** Check that `actions/checkout` ran before this action, and that the repository holds source Achilles reads.', '');
+  if (nothing) {
+    lines.push('**The workspace is empty, so Achilles checked nothing.** Check that `actions/checkout` ran before this action.', '');
+  } else if (read === 0) {
+    lines.push('**Achilles read no JavaScript or TypeScript file.** It also reads some other languages, and the engine does not count those files, so this run cannot say how much of them it read.', '');
   }
   // The engine sets `truncated` for a walk that hit its cap and for a file it could not open.
   if (finished?.truncated === true || unread > 0) {
     lines.push(
-      `**This repository was not read in full.**${read === null ? '' : ` Achilles read ${read} file${read === 1 ? '' : 's'}${unread > 0 ? ` and could not open ${unread}` : ''}.`} ` +
+      `**This repository was not read in full.**${read === null ? '' : ` Achilles read ${read} JavaScript or TypeScript file${read === 1 ? '' : 's'}${unread > 0 ? ` and could not open ${unread}` : ''}.`} ` +
         'In a large repository, a higher `max-files` reads more. This run says nothing about the files it did not read.',
       '',
     );
   }
-  return { nothing: read === 0, lines };
+  return { nothing, lines };
 }
 
 /** UTF-8 bytes, which is what GitHub counts a job summary in. */

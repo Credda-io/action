@@ -95,7 +95,7 @@
 // written against, and this is the caller refusing to be the hole in it.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -1053,9 +1053,10 @@ async function discover() {
   const stated = candidates.filter((one) => one.standing === 'STATED');
   const proposed = candidates.filter((one) => one.standing !== 'STATED');
 
-  writeSummary(discoverSummary(stated, proposed, finished));
-  if (unreadSource(finished).nothing) {
-    console.log('::warning::Achilles read no source file, so it checked nothing. This job is green, and it is not a pass. Check that actions/checkout ran before this action.');
+  const unread = unreadSource(finished, readdirSync(checkout));
+  writeSummary(discoverSummary(stated, proposed, finished, unread));
+  if (unread.nothing) {
+    console.log('::warning::The workspace is empty, so Achilles checked nothing. This job is green, and it is not a pass. Check that actions/checkout ran before this action.');
   }
 
   output('skipped', 'false');
@@ -1083,15 +1084,14 @@ async function discover() {
 }
 
 /** The job summary: what is settled, what is not, and what was looked for. */
-function discoverSummary(stated, proposed, finished) {
+function discoverSummary(stated, proposed, finished, unread) {
   const lines = ['## Credda discovery', ''];
 
   lines.push(
-    `Read ${finished.filesRead} file${finished.filesRead === 1 ? '' : 's'}. ` +
+    `Read ${finished.filesRead} JavaScript or TypeScript file${finished.filesRead === 1 ? '' : 's'}. ` +
       'Nothing in this repository was executed.',
     '',
   );
-  const unread = unreadSource(finished);
   lines.push(...unread.lines);
 
   if (stated.length === 0 && proposed.length === 0 && !unread.nothing) {

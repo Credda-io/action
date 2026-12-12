@@ -498,22 +498,34 @@ describe('discover says what it did not read', () => {
   it('a walk that stopped at the cap is not reported as a whole repository with nothing in it', () => {
     const r = runMode('discover', finishedEvent({ filesRead: 4000, truncated: true }));
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.summary, /\*\*This repository was not read in full\.\*\* Achilles read 4000 files\. In a large repository, a higher `max-files` reads more\./);
+    assert.match(r.summary, /\*\*This repository was not read in full\.\*\* Achilles read 4000 JavaScript or TypeScript files\. In a large repository, a higher `max-files` reads more\./);
   });
   it('files it could not open are counted', () => {
-    assert.match(runMode('discover', finishedEvent({ filesUnread: 3, truncated: true })).summary, /Achilles read 40 files and could not open 3\./);
+    assert.match(runMode('discover', finishedEvent({ filesUnread: 3, truncated: true })).summary, /Achilles read 40 JavaScript or TypeScript files and could not open 3\./);
   });
-  it('no file read at all is a warning, and never "the shapes were not seen"', () => {
+  it('an empty workspace is a warning, and never "the shapes were not seen"', () => {
     const r = runMode('discover', finishedEvent({ filesRead: 0 }));
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.annotations.join('\n'), /^::warning::Achilles read no source file, so it checked nothing\. This job is green, and it is not a pass\./);
-    assert.match(r.summary, /\*\*Achilles read no source file, so it checked nothing\.\*\*/);
+    assert.match(r.annotations.join('\n'), /^::warning::The workspace is empty, so Achilles checked nothing\. This job is green, and it is not a pass\./);
+    assert.match(r.summary, /\*\*The workspace is empty, so Achilles checked nothing\.\*\*/);
     assert.doesNotMatch(r.summary, /No candidate was written/);
+  });
+  it('a Python repository: the engine counts 0 files and still finds, so the run never says nothing was checked', () => {
+    // What engine main wrote on 2026-12-12 for a pyproject.toml and one module: filesRead counts JavaScript and TypeScript only.
+    const found = `writeFileSync(join(args[1], 'm.py'), ''); console.log(JSON.stringify(${JSON.stringify({ type: 'discovery.candidate', standing: 'STATED', class: 'MUTABLE_DEFAULT_ARGUMENT', title: 'T', file: 'm.py', line: 1 })}));`;
+    for (const mode of ['discover', 'sweep']) {
+      const r = runMode(mode, `if (args[0] === 'discover') { ${found} ${finishedEvent({ filesRead: 0 })} }`);
+      assert.equal(r.status, 0, r.stderr);
+      assert.deepEqual(r.annotations, [], mode);
+      assert.doesNotMatch(r.summary, /checked nothing|Read 0 files/, mode);
+      assert.match(r.summary, /\*\*Achilles read no JavaScript or TypeScript file\.\*\* It also reads some other languages/, mode);
+      if (mode === 'discover') assert.match(r.summary, /### 1 settled by reading/);
+    }
   });
   it('a whole repository read says none of this', () => {
     const r = runMode('discover', finishedEvent({}));
     assert.deepEqual(r.annotations, []);
-    assert.doesNotMatch(r.summary, /not read in full|no source file/);
+    assert.doesNotMatch(r.summary, /not read in full|read no |is empty/);
     assert.match(r.summary, /No candidate was written/);
   });
 });
@@ -533,9 +545,9 @@ describe('sweep says what it checked', () => {
     assert.doesNotMatch(r.summary, /were reproduced|2 reproduced/);
   });
   it('a walk that stopped early, and a walk of no files, are said', () => {
-    assert.match(runMode('sweep', finishedEvent({ filesRead: 4000, truncated: true })).summary, /not read in full\.\*\* Achilles read 4000 files\./);
+    assert.match(runMode('sweep', finishedEvent({ filesRead: 4000, truncated: true })).summary, /not read in full\.\*\* Achilles read 4000 JavaScript or TypeScript files\./);
     const none = runMode('sweep', finishedEvent({ filesRead: 0 }));
-    assert.match(none.annotations.join('\n'), /Achilles read no source file/);
+    assert.match(none.annotations.join('\n'), /The workspace is empty, so Achilles checked nothing/);
     assert.doesNotMatch(none.summary, /No candidate was written/);
   });
 });
