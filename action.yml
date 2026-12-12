@@ -979,6 +979,9 @@ runs:
         # Security mode's keep-report; run.mjs copies the report files and names
         # the directory in security-report-path.
         CREDDA_KEEP_REPORT: ${{ inputs.keep-report }}
+        # Whether the upload step is on. run.mjs reads it only to say on the summary that code scanning was left
+        # alone; the step itself reads the input and `sarif-upload`.
+        CREDDA_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
         # Security mode's pr-comment; run.mjs posts or edits the one comment
         # with GH_TOKEN above, on a pull_request event from the same repository.
         CREDDA_PR_COMMENT: ${{ inputs.pr-comment }}
@@ -1049,7 +1052,9 @@ runs:
     # available on a private repository) leaves the job green and is named in
     # the step's own log.
     - name: Upload proven findings to code scanning
-      if: inputs.mode == 'security' && inputs.upload-sarif == 'true' && steps.credda.outputs.sarif-path != ''
+      # `sarif-upload` is run.mjs's answer: 'false' when there is no file, and when the run could not exercise
+      # the code, because GitHub would read that empty file as every earlier alert being fixed.
+      if: inputs.mode == 'security' && inputs.upload-sarif == 'true' && steps.credda.outputs.sarif-upload == 'true'
       continue-on-error: true
       uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
       with:

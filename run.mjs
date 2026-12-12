@@ -1245,6 +1245,13 @@ async function security() {
   // What was claimed and not proven. '' when security.json lists no probes, never a 0 nothing measured.
   output('security-claims', String(securityClaims(result)?.total ?? ''));
   output('sarif-path', existsSync(sarif) ? sarif : '');
+  // Read by the upload step. GitHub marks an alert fixed when the next upload does not list it, so a run that
+  // could not exercise the code uploads nothing: its empty file would close alerts nobody tested again.
+  const notExercised = reachWarning(result) !== null;
+  output('sarif-upload', existsSync(sarif) && !notExercised ? 'true' : 'false');
+  if (notExercised && env('CREDDA_UPLOAD_SARIF', 'false').trim().toLowerCase() === 'true') {
+    writeSummary('**Code scanning was not updated.** This run did not exercise your code, and an empty upload would let GitHub mark earlier alerts as fixed. They stay as they were.\n\n');
+  }
   // Counted off the engine's own status; empty when `fix` is off.
   const proven = Array.isArray(result.fixes?.attempts) ? result.fixes.attempts.filter((a) => a?.status === 'FIX_PROVEN').length : 0;
   output('security-fixes', fix ? String(proven) : '');

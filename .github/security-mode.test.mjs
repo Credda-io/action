@@ -538,3 +538,27 @@ describe('sweep says what it checked', () => {
     assert.doesNotMatch(none.summary, /No candidate was written/);
   });
 });
+
+describe('code scanning is updated only by a run that tested the code', () => {
+  const withSarif = (report) => `${writeReport(report)} writeFileSync(join(opt('--out'), 'security.sarif'), '{"runs":[{"results":[]}]}');`;
+  const notInstalled = { ...CLEAN_REPORT, installed: false, probes: [{ id: 'P', class: 'P', verdict: 'ABSTAINED', site: { kind: 'package', file: 'package.json' } }], fuzz: { functions: 0, calls: 0 } };
+  it('a run that could not exercise the code uploads nothing, so GitHub does not close earlier alerts as fixed', () => {
+    const r = runMode('security', withSarif(notInstalled), { CREDDA_UPLOAD_SARIF: 'true' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.outputs['sarif-upload'], 'false');
+    assert.notEqual(r.outputs['sarif-path'], '', 'the file is still named for the caller');
+    assert.match(r.summary, /\*\*Code scanning was not updated\.\*\*/);
+    assert.doesNotMatch(runMode('security', withSarif(notInstalled), { CREDDA_UPLOAD_SARIF: 'false' }).summary, /Code scanning was not updated/);
+  });
+  it('a run that tested the code uploads, proven or not', () => {
+    const r = runMode('security', withSarif(CLEAN_REPORT), { CREDDA_UPLOAD_SARIF: 'true' });
+    assert.equal(r.outputs['sarif-upload'], 'true');
+    assert.doesNotMatch(r.summary, /Code scanning was not updated/);
+    assert.equal(runMode('security', writeReport(CLEAN_REPORT)).outputs['sarif-upload'], 'false', 'no file, no upload');
+  });
+  it('the upload step reads that answer', () => {
+    const yml = readFileSync(join(ROOT, 'action.yml'), 'utf8');
+    const at = yml.indexOf('- name: Upload proven findings to code scanning');
+    assert.match(yml.slice(at, yml.indexOf('continue-on-error', at)), /\n      if: inputs\.mode == 'security' && inputs\.upload-sarif == 'true' && steps\.credda\.outputs\.sarif-upload == 'true'\n/);
+  });
+});
