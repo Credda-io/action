@@ -31,7 +31,7 @@ export const engineVersionText = (v) => (/^v?\d{1,4}\.\d{1,4}\.\d{1,6}(?:-[A-Za-
 
 /** What a clean run says, on the job summary and in Slack. */
 export const NOTHING_PROVEN =
-  'No exploit succeeded. That is not an audit: it says the probes Credda has did not prove a ' +
+  'No exploit succeeded. That is not an audit: it says the probes Achilles has did not prove a ' +
   'finding in the code they reached.';
 
 /** The same when a probe or the fuzzer claimed something: "No exploit succeeded" would be false there. */
@@ -197,7 +197,7 @@ export function extraProbesLines(names, result) {
     const ran = probes.filter((x) => x?.class === p.cls).length;
     if (ran > 0) return `${head} ${ran} probe${ran === 1 ? '' : 's'} ran. ${p.claimsOnly ? 'This class can only be reported as a claim, never as proven.' : 'Only a proven finding is listed above.'}`;
     const older = compareVersions(version, p.since);
-    if (older === -1) return `${head} not available in this engine (Credda ${version}). It needs v${p.since} or later. Nothing was probed for it.`;
+    if (older === -1) return `${head} not available in this engine (Achilles ${version}). It needs v${p.since} or later. Nothing was probed for it.`;
     if (older === null) {
       return `${head} security.json lists no probe of this class. This engine may not have it (it needs v${p.since} or later), or nothing in this repository matched it.`;
     }
@@ -230,7 +230,7 @@ const VERDICT_MEANING = {
   clean: 'Clean: the probe ran against code it could drive and no exploit succeeded.',
   abstained: 'Abstained: the probe had nothing it could drive or measure, so it says nothing about that class.',
   timedOut: 'Timed out: the probe hit its time limit before a verdict, so it says nothing about that class.',
-  crashed: 'Crashed: the probe failed inside Credda. That is our failure, and it says nothing about that class.',
+  crashed: 'Crashed: the probe failed inside Achilles. That is our failure, and it says nothing about that class.',
   notRun: 'Not run: the probe never started, so it says nothing about that class.',
 };
 
@@ -270,6 +270,16 @@ export const FUZZ_CLAIM = 'the reproducer claimed the hit again in a fresh conta
 const FUZZ_KIND_WORDS = { pollution: 'prototype pollution', recursion: 'uncontrolled recursion', slow: 'slow input', oom: 'memory exhaustion' };
 
 /**
+ * Whether a dropped fuzz hit is a claim of its own. A pollution hit on the export a
+ * proven pollution finding already names is the same defect, found twice: it is
+ * proven, so listing it as unconfirmed too would contradict the finding above it.
+ */
+function fuzzClaimed(d, result) {
+  if (!String(d?.reason ?? '').startsWith(FUZZ_CLAIM)) return false;
+  return d.kind !== 'pollution' || !securityCounts(result).findings.some((f) => f?.class === 'PROTOTYPE_POLLUTION' && f.language !== 'python' && exportName(f) !== '' && exportName(f) === d.target);
+}
+
+/**
  * What the run claimed and did not prove, counted per class: `claimed` probes
  * and fuzz hits, and `refused` probes. `total` is the claimed ones only, and is
  * the `security-claims` output. Null when security.json has no probe list, so a
@@ -284,17 +294,164 @@ export function securityClaims(result) {
   for (const p of probes) {
     const map = p?.verdict === 'CLAIMED' ? claimed : p?.verdict === 'REFUSED' ? refused : null;
     if (map === null) continue;
-    const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(p.class)) ? p.class : 'UNNAMED_CLASS';
+    const cls = classToken(p.class);
     add(map, `${cls}${p.language === 'python' ? ' (Python)' : ''}`);
   }
   for (const [label, z] of fuzzRecords(result)) {
     for (const d of Array.isArray(z.dropped) ? z.dropped : []) {
-      if (!String(d?.reason ?? '').startsWith(FUZZ_CLAIM)) continue;
+      if (!fuzzClaimed(d, result)) continue;
       const kind = Object.hasOwn(FUZZ_KIND_WORDS, d.kind) ? FUZZ_KIND_WORDS[d.kind] : 'other';
       add(claimed, `fuzzer: ${kind}${label === 'Fuzzing' ? '' : ' (Python)'}`);
     }
   }
   return { total: [...claimed.values()].reduce((a, b) => a + b, 0), claimed: [...claimed], refused: [...refused] };
+}
+
+/* ------------------------------ what to read first ------------------------------ */
+
+/**
+ * The classes engine v0.1.31 can report as proven, in plain words, for a reader
+ * who has not met them. `attacker` says only what follows from the effect the
+ * witness saw; it never says untrusted input reaches the code, because no probe
+ * checks that. A class not listed gets no invented words, only its engine name.
+ */
+export const PROVEN_WORDS = {
+  PROTOTYPE_POLLUTION: {
+    title: 'Prototype pollution',
+    what: "Input can change an object's prototype. A property the input names then shows up where your code never set it.",
+    attacker: 'Set properties your code later reads, such as an option or a permission flag. What that gives them depends on the code that reads those properties. This run did not test that.',
+    fix: 'Skip the keys `__proto__`, `constructor` and `prototype` when you copy or set keys from input.',
+  },
+  PATH_TRAVERSAL: {
+    title: 'Path traversal (file write)',
+    what: 'Input can make a write land outside the directory it was meant to stay in.',
+    attacker: 'Create files outside that directory, where the process has permission to write.',
+    fix: 'Resolve the final path and refuse it unless it is inside the base directory.',
+  },
+  ARCHIVE_TRAVERSAL: {
+    title: 'Archive traversal',
+    what: 'Extracting a crafted archive writes files outside the target directory.',
+    attacker: 'Create files outside the target directory, where the process has permission to write, by supplying the archive.',
+    fix: 'Resolve the path of every entry and refuse the archive when one is outside the target directory.',
+  },
+  INJECTION_TO_EXECUTION: {
+    title: 'Injection to execution',
+    what: 'Input is run as code or as a command, not treated as data.',
+    attacker: 'Run their own code or command with the permissions of the process.',
+    fix: 'Pass input as data: no `eval`, and an argument list in place of a shell string.',
+  },
+};
+
+/** The engine's class token, or a fixed word when it is not shaped like one. */
+export const classToken = (cls) => (/^[A-Z][A-Z0-9_]{0,63}$/.test(String(cls)) ? String(cls) : 'UNNAMED_CLASS');
+
+/**
+ * The export a package finding was driven through, or '' when it is not named.
+ * security.json has no field for it outside `fuzz`, so it is read from the
+ * engine's own sentence ("First: merge fn(payload)", "calling `run` once"), as
+ * `credda confirm` reads it. Untrusted: put it in a code span.
+ */
+export function exportName(finding) {
+  const said = oneLine(finding?.sentence);
+  const name = finding?.fuzz?.function ?? / First: (\S+)/.exec(said)?.[1] ?? /(?:[Cc]alling|Parsing text with|the store) `([^`]+)`/.exec(said)?.[1] ?? '';
+  return /^[\w$.()]{1,120}$/.test(name) ? name : '';
+}
+
+/**
+ * The job summary's plain words for finding number `n`: what it is, what an
+ * attacker could do, where, the usual fix and how to run the exploit again. The
+ * engine's own line and its program follow it.
+ */
+export function findingIntro(finding, n, result) {
+  const words = Object.hasOwn(PROVEN_WORDS, finding?.class) ? PROVEN_WORDS[finding.class] : null;
+  const fn = exportName(finding);
+  const lines = [`#### ${n}. ${words?.title ?? classToken(finding?.class)}${fn ? ` in ${codeSpan(fn)}` : ''}`, ''];
+  const add = (label, text) => lines.push(`**${label}** ${text}`, '');
+  if (words) {
+    add('What it is:', words.what);
+    add('What an attacker could do, if untrusted input reaches it:', words.attacker);
+  }
+  if (finding?.site?.kind === 'package') {
+    add('Where:', `${fn ? `the export ${codeSpan(fn)}` : 'an export of the package'}. The exploit calls the package from outside, so the engine gives no file and line. Search your source for ${fn ? 'that name' : 'the export named below'}.`);
+  }
+  if (words) add('Usual fix:', words.fix);
+  if (finding?.program) {
+    const python = finding.language === 'python';
+    const file = /^[A-Za-z0-9._-]{1,120}\.(?:cjs|mjs|js|py)$/.test(String(finding.programFile)) ? finding.programFile : `exploit.${python ? 'py' : 'cjs'}`;
+    const pkg = findingPackage(finding, result);
+    const dir = pkg === '' || pkg === '.' ? 'the root of the package' : codeSpan(oneLine(pkg).slice(0, 200));
+    // Checked by hand on 2026-12-12 with the prototype pollution and injection programs: each exits 1 on a vulnerable
+    // package, 0 on the fixed one, and also 0 with "Nothing measured" when the package does not load.
+    add('Replay it:', `in a throwaway copy of this repository, because the exploit runs without a sandbox there. Install its dependencies, save the exploit below as \`${file}\` in ${dir}, then run \`${python ? 'python3 -I' : 'node'} ${file}\` there. ` +
+      'It prints the finding and exits 1 while the defect is there. If it prints `Nothing measured`, the package did not load, and that is not a fix.' +
+      `${!python && result?.fuzz?.reach ? ' This package was loaded from TypeScript source, so use Node 22.18 or later, or build it first.' : ''}`);
+  }
+  return lines;
+}
+
+/** The answer, in bold, first on the job summary. Null when the run could not exercise the code: reachWarning says that instead. */
+export function summaryLead(result) {
+  if (reachWarning(result) !== null) return null;
+  const n = securityCounts(result).findings.length;
+  if (n > 0) return `**Achilles proved ${n} finding${n === 1 ? '' : 's'}.** ${n === 1 ? 'An exploit' : 'Each exploit'} worked against this repository's code, and a separate witness run confirmed it.`;
+  const claims = securityClaims(result)?.total ?? 0;
+  return claims > 0
+    ? `**Nothing was proven. ${claims} claim${claims === 1 ? ' needs' : 's need'} a person to look.**`
+    : '**Nothing was proven in this run.**';
+}
+
+/** What to do next, for each way a security run can end. */
+export function nextSteps(result) {
+  const steps = [];
+  if (reachWarning(result) !== null) {
+    steps.push('Do not read the green job as a pass. Your code was not tested.');
+    if (result?.unsupported !== null && typeof result?.unsupported === 'object') {
+      steps.push('Security mode reads JavaScript and TypeScript packages with a `package.json`, and Python packages with a manifest, at the root of the checkout.');
+    } else if (workspaceReach(result) !== null) {
+      steps.push("The packages are named below, each with the engine's reason. Fix the first one and run again.");
+    } else if (result?.installed === false) {
+      const why = typeof result.installError === 'string' && result.installError !== '' ? ` The engine said: ${plain(result.installError, 300)}` : '';
+      steps.push(`Fix the install. An npm package is installed from the public npm registry, with install scripts off and without your \`.npmrc\`, so a dependency from a private registry does not install.${why}`);
+    } else {
+      const w = /(^|[^\w/])\/w(\/|\b)/.test(reachWarning(result).said) ? " In the engine's message, `/w` is your repository inside the sandbox." : '';
+      steps.push('Check that your package loads. Achilles loads the entry that `package.json` names in `exports` or `main`, and tries the source when there is no build output. ' +
+        `If a build step writes that entry, run the build before this action, in the same job.${w}`);
+      steps.push('If this repository is an application that exports no functions, the probes have nothing to call. Security mode cannot test it.');
+    }
+  } else if (securityCounts(result).findings.length > 0) {
+    steps.push('Decide whether untrusted input can reach it. The exploit shows the code is unsafe when it is called with hostile input. It does not show that your product passes it such input.');
+    steps.push('Replay it. Each finding below has the command.');
+    steps.push('Fix it and push. The next run tries the exploits again.');
+    steps.push('This job stays green whatever it finds. To block a merge, fail the job when the `security-findings` output is above 0.');
+  } else {
+    if ((securityClaims(result)?.total ?? 0) > 0) steps.push('Look at each claim below. It may be a real defect or a false alarm: nothing independent confirmed it.');
+    else if (partialReach(result)) steps.push('There is nothing to fix from this run, but part of this repository was not tested.');
+    else steps.push('There is nothing to fix from this run.');
+    steps.push('Read *What this run reached* below. It says how much of your code was called.');
+  }
+  return ['**What to do next**', '', ...steps.map((s, i) => `${i + 1}. ${s}`), ''];
+}
+
+/** The most claims the job summary places before "and K more". */
+const MAX_CLAIM_PLACES = 20;
+
+/** Where each claim is, one line each: a file and line, the package, or the function the fuzzer called. Paths and names are code spans. */
+function claimPlaces(result) {
+  const places = [];
+  for (const p of plainProbes(result) ?? []) {
+    if (p?.verdict !== 'CLAIMED') continue;
+    const pkg = typeof p.package === 'string' && p.package !== '.' ? ` ${packageWords(oneLine(p.package).slice(0, 200), codeSpan)}` : '';
+    places.push(`- ${classToken(p.class)} ${siteText(p.site, (s) => codeSpan(oneLine(s).slice(0, 200))) || 'at a place the engine did not name'}${pkg}`);
+  }
+  for (const [, z] of fuzzRecords(result)) {
+    for (const d of Array.isArray(z.dropped) ? z.dropped : []) {
+      if (!fuzzClaimed(d, result)) continue;
+      const kind = Object.hasOwn(FUZZ_KIND_WORDS, d.kind) ? FUZZ_KIND_WORDS[d.kind] : 'other';
+      places.push(`- fuzzer: ${kind} in ${codeSpan(oneLine(d.target).slice(0, 120))}`);
+    }
+  }
+  const more = places.length - MAX_CLAIM_PLACES;
+  return [...places.slice(0, MAX_CLAIM_PLACES), ...(more > 0 ? [`- and ${more} more, in \`security.json\``] : [])];
 }
 
 /** What no run of this engine can report as proven. The witness in engine v0.1.31 does not cover it. Update it with the engine. */
@@ -314,7 +471,8 @@ export function claimsSection(result) {
     lines.push(`### ${c.total} claim${c.total === 1 ? '' : 's'}, not counted as findings`, '');
     lines.push('A probe or the fuzzer says it succeeded, and nothing independent confirmed it. Check these by hand.', '');
     lines.push(...c.claimed.map(([label, n]) => `- ${label}: ${n}`), '');
-    lines.push("Set `keep-report: 'true'` to keep `security.json`, which says where each one is.", '');
+    lines.push('Where to look:', '', ...claimPlaces(result), '');
+    lines.push("Set `keep-report: 'true'` to keep `security.json`, which also has what each probe printed.", '');
   }
   if (c !== null && c.refused.length > 0) {
     const n = c.refused.reduce((a, [, k]) => a + k, 0);
@@ -385,8 +543,8 @@ export function workspaceReach(result) {
 /** "3 of 30 packages", with "?" for a count the engine did not write. */
 const ofPackages = (w) => `${w.exercised ?? '?'} of ${w.considered ?? '?'} package${w.considered === 1 ? '' : 's'}`;
 
-/** "Credda exercised 3 of 30 packages." */
-export const exercisedSentence = (w) => `Credda exercised ${ofPackages(w)}.`;
+/** "Achilles exercised 3 of 30 packages." */
+export const exercisedSentence = (w) => `Achilles exercised ${ofPackages(w)}.`;
 
 /**
  * The packages in scope that were not exercised, as one line: "`a` (why); `b`
@@ -501,7 +659,7 @@ export function reachWarning(result) {
   if (reasons.length === 0) return null;
   const why = reasons.join(', and ');
   return {
-    lead: "Credda could not exercise this repository's code.",
+    lead: "Achilles could not exercise this repository's code.",
     why: `${why[0].toUpperCase()}${why.slice(1)}. So this run says nothing about whether the code is safe.`,
     said,
   };
@@ -593,7 +751,7 @@ export function unprovenSection(result, escape = (t) => t) {
   ];
   for (const one of all.slice(0, MAX_UNPROVEN_LISTED)) {
     const site = siteText(one?.site, codeSpan);
-    const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(one?.class)) ? one.class : 'UNNAMED_CLASS';
+    const cls = classToken(one?.class);
     const cwe = /^CWE-[0-9]{1,5}$/.test(String(one?.cwe)) ? one.cwe : '';
     lines.push(`- **${cls}**${cwe ? ` (${cwe})` : ''}${site ? ` ${site}` : ''}`);
     if (one?.sentence) lines.push(`  ${escape(String(one.sentence).replace(/^Error: /, ''))}`);
@@ -777,7 +935,7 @@ export function reachSection(result) {
   }
   const left = Array.isArray(result?.leftBehind) ? result.leftBehind : [];
   for (const dir of left.slice(0, MAX_FAILED)) {
-    items.push(`Credda could not delete its temp directory ${name(oneLine(dir).slice(0, 300))}. It holds only Credda's copy of the checkout. Delete it by hand.`);
+    items.push(`Achilles could not delete its temp directory ${name(oneLine(dir).slice(0, 300))}. It holds only a copy of the checkout. Delete it by hand.`);
   }
   if (left.length > MAX_FAILED) items.push(`${left.length - MAX_FAILED} more temp directories were left behind. security.json lists them.`);
   if (items.length === 0) items.push('security.json records nothing about what this run reached.');

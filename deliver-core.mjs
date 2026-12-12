@@ -10,7 +10,7 @@
 // assertion 7 scans every module a step's script imports and requires each
 // environment name read there to be set by that step's `env:` block -- so if the
 // shared push logic read `process.env`, every name it read would have to be added
-// to the `Run Credda` step too, for the sweep path, where those names do not
+// to the `Run Achilles` step too, for the sweep path, where those names do not
 // belong. The way to be immune rather than careful is for this file to read NO
 // environment at all: everything it needs arrives as an argument, and the two
 // callers each read their own configuration in their own place.

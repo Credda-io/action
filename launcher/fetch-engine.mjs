@@ -201,7 +201,7 @@ export function engineUrlRefusal(endpoint) {
   if (parsed.protocol !== 'https:') {
     return (
       `engine-url must use https, but it is ${parsed.protocol} (${endpoint}). ` +
-      'Credda mints a repository-scoped OIDC token to authenticate this fetch and ' +
+      'Achilles mints a repository-scoped OIDC token to authenticate this fetch and ' +
       'will not send it over a plaintext connection.'
     );
   }
@@ -240,11 +240,61 @@ class LauncherFailure extends Error {}
 function fail(message) {
   console.log(`::error::${message.split('\n')[0]}`);
   console.error(message);
+  // The job summary too: without it the summary page of a job that never started is empty.
+  const summary = process.env['GITHUB_STEP_SUMMARY'];
+  if (summary) appendFileSync(summary, `### Achilles did not start\n\n${message}\n\nNothing was tested, so this says nothing about your code.\n`, 'utf8');
   process.exitCode = 1;
   throw new LauncherFailure(message);
 }
 
 /* ------------------------------ the OIDC token ----------------------------- */
+
+/** True when this job runs on a pull request from a fork, read from the event GitHub wrote. False when that cannot be read. */
+function fromFork(env) {
+  try {
+    const head = JSON.parse(readFileSync(env['GITHUB_EVENT_PATH'], 'utf8')).pull_request?.head;
+    return head !== undefined && head.repo?.full_name !== env['GITHUB_REPOSITORY'];
+  } catch {
+    return false;
+  }
+}
+
+/** A fork's pull request gets no OIDC token whatever the workflow asks for, so "add the permission" would be the wrong advice. */
+const FORK_REFUSAL =
+  'GitHub gives no OIDC token to a pull request from a fork, so Achilles cannot fetch its engine on this one.\n' +
+  'Nothing is wrong with the pull request or the workflow permissions. To skip this job on forks, add this line to the job:\n\n' +
+  "    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository\n\n" +
+  'The push to your main branch after the merge is still tested, if the workflow runs on push.';
+
+/** What to add, with the permissions the mode needs and no others. */
+function noTokenRefusal(mode) {
+  const scopes = {
+    security: ['security-events: write   # code scanning alerts'],
+    discover: [],
+    sweep: [],
+  }[mode] ?? ['issues: write'];
+  return (
+    'This job needs `id-token: write`. Add it under `permissions:` in the workflow, then run again.\n' +
+    'The whole block for this mode:\n\n' +
+    ['permissions:', '  contents: read', '  id-token: write', ...scopes.map((s) => `  ${s}`)].map((l) => `    ${l}\n`).join('') +
+    '\nAchilles uses it to prove to its own service which repository is asking for the engine. ' +
+    'It grants no access to anything of yours. See "Why id-token: write" in the Achilles README.'
+  );
+}
+
+/** What to do about a 402. `sent` is whether a licence reached this job at all. */
+function licenceHelp(sent, url) {
+  return (
+    (sent
+      ? '\nA licence did reach this job. The sentence above says why it was refused.\n'
+      : '\nNo licence reached this job. Save yours as the secret `CREDDA_LICENSE`, then pass it to the action:\n\n' +
+        '    with:\n' +
+        '      license: ${{ secrets.CREDDA_LICENSE }}\n\n' +
+        'If that line is already there, the secret is empty in this job. GitHub does not pass repository secrets to pull requests from forks, ' +
+        'and Dependabot needs its own copy under Dependabot secrets.\n') +
+    (url === '' ? '' : `No licence yet? Ask here: ${url}\n`)
+  );
+}
 
 /**
  * Mints a GitHub Actions OIDC token for Credda's audience.
@@ -261,16 +311,7 @@ export async function mintIdToken(env = process.env, fetchImpl = fetch) {
   const url = env['ACTIONS_ID_TOKEN_REQUEST_URL'];
   const runnerToken = env['ACTIONS_ID_TOKEN_REQUEST_TOKEN'];
   if (!url || !runnerToken) {
-    throw new Error(
-      'Credda could not mint a GitHub OIDC token, because this job was not granted permission to.\n' +
-        'Add `id-token: write` to the workflow job:\n\n' +
-        '    permissions:\n' +
-        '      contents: read\n' +
-        '      issues: write\n' +
-        '      id-token: write\n\n' +
-        'Credda needs it to prove to its own service which repository is asking for the engine. ' +
-        'It grants the job no access to anything of yours. See the Credda README, "Why id-token: write".',
-    );
+    throw new Error(fromFork(env) ? FORK_REFUSAL : noTokenRefusal(env['CREDDA_MODE']));
   }
 
   const request = new URL(url);
@@ -282,7 +323,7 @@ export async function mintIdToken(env = process.env, fetchImpl = fetch) {
   });
   if (!response.ok) {
     throw new Error(
-      `GitHub's OIDC provider answered ${response.status} when Credda asked it for a token. ` +
+      `GitHub's OIDC provider answered ${response.status} when Achilles asked it for a token. ` +
         'This is between the runner and GitHub; it is not a problem with your repository. Re-running the job usually clears it.',
     );
   }
@@ -333,7 +374,7 @@ export async function download({ endpoint, version, licenseKey, token, fetchImpl
       });
     } catch (error) {
       lastTransient =
-        `Credda could not reach its engine service at ${endpoint} (${error.message}). ` +
+        `Achilles could not reach its engine service at ${endpoint} (${error.message}). ` +
         'This is an outage on our side or a network problem on the runner, not a problem with your repository.';
       if (attempt < ATTEMPTS) {
         await wait(attempt * 2000);
@@ -344,10 +385,10 @@ export async function download({ endpoint, version, licenseKey, token, fetchImpl
 
     if (response.ok) {
       const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length === 0) throw new Error('Credda received an empty engine archive.');
+      if (bytes.length === 0) throw new Error('Achilles received an empty engine archive.');
       if (bytes.length > MAX_ARCHIVE_BYTES) {
         throw new Error(
-          `Credda received an engine archive of ${bytes.length} bytes, past the ${MAX_ARCHIVE_BYTES} byte ceiling this launcher accepts.`,
+          `Achilles received an engine archive of ${bytes.length} bytes, past the ${MAX_ARCHIVE_BYTES} byte ceiling this launcher accepts.`,
         );
       }
       return bytes;
@@ -359,8 +400,8 @@ export async function download({ endpoint, version, licenseKey, token, fetchImpl
     try {
       const problem = await response.json();
       if (typeof problem?.message === 'string') served = problem.message;
-      if (typeof problem?.checkoutUrl === 'string' && response.status === 402) {
-        served += `\nPlans and the seat definition: ${problem.checkoutUrl}`;
+      if (response.status === 402 && served !== '') {
+        served += licenceHelp(Boolean(licenseKey), typeof problem?.checkoutUrl === 'string' ? problem.checkoutUrl : '');
       }
     } catch {
       /* a body that is not JSON tells us nothing; the status still does */
@@ -374,13 +415,13 @@ export async function download({ endpoint, version, licenseKey, token, fetchImpl
 
     throw new Error(
       served !== ''
-        ? `Credda could not start: ${served}`
-        : `Credda's engine service answered ${response.status} and said nothing readable. ` +
+        ? `Achilles could not start: ${served}`
+        : `The Achilles engine service answered ${response.status} and said nothing readable. ` +
           'This is an outage on our side, not a problem with your repository.',
     );
   }
 
-  throw new Error(lastTransient ?? 'Credda could not download its engine.');
+  throw new Error(lastTransient ?? 'Achilles could not download its engine.');
 }
 
 /* ------------------------------ the integrity ----------------------------- */
@@ -409,12 +450,12 @@ export async function download({ endpoint, version, licenseKey, token, fetchImpl
  * never verified together.
  */
 export function materialise(archive, lock, targetDir) {
-  verifyDigest('the Credda engine archive', archive, lock.archiveDigest);
+  verifyDigest('the Achilles engine archive', archive, lock.archiveDigest);
 
   const members = extract(archive, new Set(Object.keys(lock.files)));
 
   for (const [name, bytes] of members) {
-    verifyDigest(`the Credda engine file '${name}'`, bytes, lock.files[name]);
+    verifyDigest(`the Achilles engine file '${name}'`, bytes, lock.files[name]);
   }
 
   const root = resolve(targetDir);
@@ -461,7 +502,7 @@ function output(name, value) {
   const file = process.env['GITHUB_OUTPUT'];
   if (!file) {
     fail(
-      `GITHUB_OUTPUT is not set, so Credda cannot tell the next step where it put the verified engine (${name}). ` +
+      `GITHUB_OUTPUT is not set, so Achilles cannot tell the next step where it put the verified engine (${name}). ` +
         'This script only runs inside a GitHub Actions job.',
     );
   }
@@ -509,12 +550,12 @@ async function main() {
   const mirror = (process.env['CREDDA_ENGINE_ARCHIVE'] ?? '').trim();
   let archive;
   if (mirror !== '') {
-    console.log(`Reading the Credda engine ${lock.version} from ${mirror} (no request to Credda).`);
+    console.log(`Reading the Achilles engine ${lock.version} from ${mirror} (no request to Achilles).`);
     try {
       archive = readFileSync(mirror);
     } catch (error) {
       fail(
-        `Credda could not read the mirrored engine archive at ${mirror}: ${error.message}\n` +
+        `Achilles could not read the mirrored engine archive at ${mirror}: ${error.message}\n` +
           'engine-archive is set, so no download was attempted.',
       );
     }
@@ -522,7 +563,7 @@ async function main() {
     const endpoint = (process.env['CREDDA_ENGINE_URL'] ?? DEFAULT_ENGINE_URL).trim();
     if (endpoint === '') {
       fail(
-        'engine-url is empty and engine-archive is not set, so Credda has no way to obtain its engine.',
+        'engine-url is empty and engine-archive is not set, so Achilles has no way to obtain its engine.',
       );
     }
 
@@ -550,7 +591,7 @@ async function main() {
       fail(error.message);
     }
 
-    console.log(`Fetching the Credda engine ${lock.version} from ${endpoint}.`);
+    console.log(`Fetching the Achilles engine ${lock.version} from ${endpoint}.`);
     try {
       archive = await download({
         endpoint,
@@ -617,7 +658,7 @@ if (process.argv[1] && isMainModule()) {
     // which is that a launcher that did not finish leaves no engine directory
     // behind for the next step to find.
     if (!(error instanceof LauncherFailure)) {
-      console.log(`::error::Credda's launcher failed unexpectedly: ${error.message}`);
+      console.log(`::error::The Achilles launcher failed unexpectedly: ${error.message}`);
       console.error(error);
       process.exitCode = 1;
     }

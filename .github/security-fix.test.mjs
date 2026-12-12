@@ -290,7 +290,7 @@ describe('hostile text in the summary and the pull request body', () => {
     const { usable, broken } = provenFixes(result.fixes, out);
     const delivery = new Map([[usable[0], { outcome: 'already-proposed', url: 'https://github.com/a/b/pull/3', message: 'raw [x](https://evil.test)', detail: '' }]]);
     const text = fixesSummary({ fixes: result.fixes, usable, broken, delivery, openPullRequest: true, patchDir: '', baseRefusal: '' });
-    assert.match(text, /Credda already proposed this fix: https:\/\/github\.com\/a\/b\/pull\/3\. This run pushed nothing over it\./);
+    assert.match(text, /Achilles already proposed this fix: https:\/\/github\.com\/a\/b\/pull\/3\. This run pushed nothing over it\./);
     assert.doesNotMatch(text, /evil/);
   });
 });

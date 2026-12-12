@@ -104,15 +104,18 @@ import { DEFAULT_LABELS, deprecationWarning, matchLabel, parseLabels } from './l
 import {
   claimsSection,
   alsoThroughText,
+  classToken,
   codeSpan,
   exploitLanguage,
   extraProbeEnv,
   exercisedSentence,
   extraProbesLines,
   fenceFor,
+  findingIntro,
   findingPackage,
   LINE_BREAK,
   missedText,
+  nextSteps,
   nothingProvenText,
   oneLine,
   packageWords,
@@ -125,6 +128,7 @@ import {
   securityClaims,
   securityCounts,
   siteText,
+  summaryLead,
   unprovenSection,
   workspaceReach,
 } from './findings.mjs';
@@ -218,7 +222,7 @@ const meteringBundle = join(engineRoot, 'bundle', 'metering.mjs');
 
 if (!existsSync(creddaBundle)) {
   console.error(
-    `The Credda engine is not at ${creddaBundle}. The step that downloads and verifies it should ` +
+    `The Achilles engine is not at ${creddaBundle}. The step that downloads and verifies it should ` +
       'have run before this one and should have failed loudly if it could not -- so reaching here ' +
       'means the action manifest is broken, not that a download failed silently. Nothing was run.',
   );
@@ -300,7 +304,7 @@ function credda(args, stdio, extraEnv = {}) {
 function die(message) {
   console.log(`::error::${oneLine(message)}`);
   console.error(message);
-  writeSummary(`### Credda did not finish\n\n${message}\n`);
+  writeSummary(`### Achilles did not finish\n\n${message}\n`);
   process.exit(1);
 }
 
@@ -322,7 +326,7 @@ function die(message) {
  */
 function skip(reason) {
   console.log(`Skipping: ${reason}`);
-  writeSummary(`Credda did not run on this event: ${reason}\n`);
+  writeSummary(`Achilles did not run on this event: ${reason}\n`);
   output('skipped', 'true');
   process.exit(0);
 }
@@ -541,7 +545,35 @@ async function declineRepliesAllowed(decision) {
 
 /* ------------------------------- investigate ------------------------------- */
 
+/** Events that carry code and no issue: a workflow on one of these was meant to test the code. */
+const CODE_EVENTS = new Set(['push', 'pull_request', 'pull_request_target', 'merge_group', 'schedule', 'workflow_dispatch']);
+
 async function investigate() {
+  // `mode` defaults to investigate, so a push workflow that leaves it out would end here green, having tested
+  // nothing. The job stays green, as it always did, and now says so where it is seen.
+  const eventName = process.env['GITHUB_EVENT_NAME'] ?? '';
+  if (issue === undefined && CODE_EVENTS.has(eventName)) {
+    console.log(`::warning title=Achilles tested nothing::This job ran in investigate mode, which waits for a labelled issue. To test your code, add \`mode: security\` under \`with:\`. It is green, and it is not a pass.`);
+    writeSummary([
+      '## Achilles tested nothing',
+      '',
+      `**This green job is not a pass.** It ran on \`${eventName}\` in \`investigate\` mode, which waits for a labelled issue and reads no code. That is the mode you get when the workflow sets none.`,
+      '',
+      'To test your code, add this line:',
+      '',
+      '```yaml',
+      '      - uses: achilleshq/action@v1',
+      '        with:',
+      '          mode: security   # add this line',
+      '```',
+      '',
+      'If you meant to reproduce labelled issues, run this workflow on `issues` events, with `types: [labeled]`.',
+      '',
+    ].join('\n'));
+    console.log(`Skipping: event is ${eventName}, not an issue event.`);
+    output('skipped', 'true');
+    process.exit(0);
+  }
   // Defence in depth: the workflow's `if:` should already gate on the label, but
   // an action that trusts its caller's gating runs on every labeled event the
   // day someone copies the workflow without the `if:`.
@@ -550,7 +582,8 @@ async function investigate() {
   if (issue === undefined || !labelMatch.match) {
     skip(
       `event is ${issue === undefined ? 'not an issue event' : `labeled '${labelName ?? ''}'`}, ` +
-        `and this action runs on ${expectedLabels.length > 1 ? `these labels: ${expectedLabels.map((n) => `'${n}'`).join(', ')}` : `the '${primaryLabel}' label`}.`,
+        `and this action runs on ${expectedLabels.length > 1 ? `these labels: ${expectedLabels.map((n) => `'${n}'`).join(', ')}` : `the '${primaryLabel}' label`}.` +
+        (issue === undefined ? " To test this repository's code on a push or a pull request, set `mode: security`." : ''),
     );
   }
 
@@ -1069,23 +1102,31 @@ async function security() {
   // With --fix the engine prints decline reasons a model wrote, so its output
   // cannot issue workflow commands, exactly as investigate brackets its own.
   const guard = `credda-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  // The engine prints nothing until it ends. Without this line the log looks hung.
+  console.log(
+    "Installing this repository's package in a container, then running the exploit probes and the fuzzer. " +
+      'The fuzzer has a 60-second budget for each package. Nothing more is printed until the end.',
+  );
   console.log(`::stop-commands::${guard}`);
   const ran = credda(['security', workspace, '--out', out, ...(fix ? ['--fix'] : [])], 'inherit', extraProbeEnv(extra.names));
   console.log(`::${guard}::`);
 
   if (ran.error !== undefined || ran.status === null) {
-    die(`Credda could not be started: ${ran.error?.message ?? 'unknown error'}`);
+    die(`Achilles could not be started: ${ran.error?.message ?? 'unknown error'}`);
   }
   const resultPath = join(out, 'security.json');
   if (ran.status !== 0 || !existsSync(resultPath)) {
-    die(`Credda security did not finish (exit ${ran.status}), so nothing is being reported.`);
+    die(
+      `Achilles security did not finish (exit ${ran.status}), so nothing is reported. This is not a result about your code. ` +
+        "The engine's own message is above this line in the log. On a self-hosted runner, check that Docker is running and that the runner's user may use it.",
+    );
   }
 
   let result;
   try {
     result = JSON.parse(readFileSync(resultPath, 'utf8'));
   } catch (error) {
-    die(`Credda security wrote a result that could not be read: ${error.message}`);
+    die(`Achilles security wrote a result that could not be read: ${error.message}`);
   }
   const { findings, probes, fuzzed } = securityCounts(result);
   const sarif = join(out, 'security.sarif');
@@ -1101,6 +1142,16 @@ async function security() {
   await meter(findings.length > 0 ? 'SECURITY_PROVEN' : 'SECURITY_NOTHING_PROVEN');
 
   writeSummary(securitySummary(findings, probes, fuzzed, result));
+  // The job is green either way, so these two endings get an annotation. It says where to read, and never changes the result.
+  const where = `Read the job summary: ${runUrl()}`;
+  if (findings.length > 0) {
+    const classes = [...new Set(findings.map((f) => classToken(f.class)))].join(', ');
+    console.log(`::warning::Achilles proved ${findings.length} finding${findings.length === 1 ? '' : 's'}: ${classes}. This job stays green. ${where}`);
+  } else if (reachWarning(result) !== null) {
+    console.log(`::warning::${reachWarning(result).lead} This job is green, and it is not a pass. ${where}`);
+  } else {
+    console.log(`Nothing was proven. ${where}`);
+  }
   if (extra.names.length > 0) {
     writeSummary(['### Extra probe classes', '', ...extraProbesLines(extra.names, result), '', ''].join('\n'));
   }
@@ -1115,7 +1166,7 @@ async function security() {
     // A fix inside one package of a workspace is attached, not proposed: opening those pull requests has not been run on a real runner yet.
     const packaged = Array.isArray(result?.fixes?.attempts) && result.fixes.attempts.some((a) => typeof a?.package === 'string');
     const baseRefusal = packaged
-      ? 'this is a workspace (monorepo) report, and Credda does not open pull requests for fixes inside a workspace package yet.'
+      ? 'this is a workspace (monorepo) report, and Achilles does not open pull requests for fixes inside a workspace package yet.'
       : process.env['GITHUB_HEAD_REF']
       ? 'this run scanned the merge commit of a pull request, so a branch cut from it would carry that merge. Run security on push to the branch to have fixes proposed.'
       : baseBranch === ''
@@ -1132,7 +1183,7 @@ async function security() {
     writeFileSync(fixDelivery, JSON.stringify(deliveryRecord({ fixes: result.fixes, ...fixed, openPullRequest, baseRefusal })), 'utf8');
     for (const b of fixed.broken) {
       const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(b.attempt.class)) ? b.attempt.class : 'an unnamed class';
-      console.log(`::error::The engine said FIX_PROVEN for ${cls} but ${b.why}. Nothing was proposed for it. This is a Credda failure.`);
+      console.log(`::error::The engine said FIX_PROVEN for ${cls} but ${b.why}. Nothing was proposed for it. This is an Achilles failure.`);
     }
   }
 
@@ -1198,7 +1249,10 @@ const SUMMARY_EXPLOIT_BUDGET = 512 * 1024;
 
 /** The job summary: each proven finding with the exploit that proved it, then what the run reached. */
 function securitySummary(findings, attempted, fuzzed, result) {
-  const lines = ['## Credda security', ''];
+  const lines = ['## Achilles security', ''];
+  // The answer first, then what to do, then the detail.
+  const lead = summaryLead(result);
+  if (lead !== null) lines.push(lead, '');
   // A run that proved nothing and reached little says so first, so "No exploit
   // succeeded" below cannot be read as a pass. The rule is limitedReach in findings.mjs.
   const warning = reachWarning(result);
@@ -1215,8 +1269,9 @@ function securitySummary(findings, attempted, fuzzed, result) {
       : '';
     lines.push(`${warning === null ? `**${exercisedSentence(ws)}**` : exercisedSentence(ws)}${missed}`, '');
   } else if (warning === null && (result.workspace?.total ?? 0) > 0) {
-    lines.push('**Credda scanned only the root of this workspace.** Its packages were not scanned, so this run says nothing about them. *What this run reached* names them.', '');
+    lines.push('**Achilles scanned only the root of this workspace.** Its packages were not scanned, so this run says nothing about them. *What this run reached* names them.', '');
   }
+  lines.push(...nextSteps(result));
   lines.push(
     `${ranText(attempted, fuzzed)} against this repository, ` +
       'each in a container with no network. Only findings an exploit proved are listed.',
@@ -1227,12 +1282,13 @@ function securitySummary(findings, attempted, fuzzed, result) {
     lines.push(nothingProvenText(securityClaims(result)?.total), '');
   } else {
     lines.push(`### ${findings.length} proven finding${findings.length === 1 ? '' : 's'}`, '');
-    for (const one of findings) {
+    for (const [i, one] of findings.entries()) {
+      lines.push(...findingIntro(one, i + 1, result));
       // The site's file name and the sentence come from the scanned repository,
       // so neither can form markup here: the path is a code span it cannot
       // close and the sentence is escaped. The class and CWE are engine tokens.
       const site = siteText(one.site, codeSpan);
-      const cls = /^[A-Z][A-Z0-9_]{0,63}$/.test(String(one.class)) ? one.class : 'UNNAMED_CLASS';
+      const cls = classToken(one.class);
       const cwe = /^CWE-[0-9]{1,5}$/.test(String(one.cwe)) ? one.cwe : '';
       const pkg = packageWords(oneLine(findingPackage(one, result)).slice(0, 200), codeSpan);
       lines.push(`- **${cls}**${cwe ? ` (${cwe})` : ''}${site ? ` ${site}` : ''}${pkg ? ` ${pkg}` : ''}`);
@@ -1298,6 +1354,5 @@ if (mode === 'triage') {
     runUrl,
   });
 } else {
-  console.error(`CREDDA_MODE is '${mode}'. It must be 'investigate', 'triage', 'discover', 'sweep' or 'security'.`);
-  process.exit(1);
+  die(`The \`mode\` input is '${oneLine(mode)}'. It must be 'security', 'discover', 'sweep', 'investigate' or 'triage'.`);
 }

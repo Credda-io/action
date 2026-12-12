@@ -863,7 +863,8 @@ runs:
       shell: bash
       run: |
         if [ "$RUNNER_OS" != "Linux" ]; then
-          echo "::error::Security mode runs its probes in Docker and needs a Linux runner (ubuntu-latest). This runner is $RUNNER_OS."
+          echo "::error::Security mode runs its probes in Docker and needs a Linux runner. This runner is $RUNNER_OS. Set 'runs-on: ubuntu-latest' on this job."
+          printf '### Achilles did not start\n\nSecurity mode needs a Linux runner, and this one is %s. Set `runs-on: ubuntu-latest` on this job. Nothing was tested.\n' "$RUNNER_OS" >> "$GITHUB_STEP_SUMMARY"
           exit 1
         fi
 
@@ -888,20 +889,23 @@ runs:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: '24'
+        # On by default since setup-node v5: a repository whose package.json names npm in `packageManager` would
+        # have its cache restored and saved by this action, which installs nothing. See the note above.
+        package-manager-cache: false
 
     # THE ENGINE. Downloaded, verified, and unpacked before anything runs.
     #
     # A SEPARATE STEP RATHER THAN A PROLOGUE INSIDE run.mjs, for one reason
     # worth the extra block: when this fails, it fails on its own line with its
     # own name, and a customer looking at a red job sees "Fetch and verify the
-    # Credda engine" rather than a script that also does investigations. The
+    # Achilles engine" rather than a script that also does investigations. The
     # failure this introduces is one nobody has had before -- our infrastructure
     # stopping their build -- so it gets its own place to fail.
     #
     # NOTHING HERE INTERPOLATES ANYTHING UNTRUSTED. Every value is an input or a
     # runner-provided variable, passed through `env:` rather than into a shell
     # expression, exactly as the step below does it.
-    - name: Fetch and verify the Credda engine
+    - name: Fetch and verify the Achilles engine
       id: engine
       shell: bash
       env:
@@ -910,9 +914,11 @@ runs:
         # Sent only when the repository is private, and the endpoint decides
         # that from GitHub's own signed claim rather than from this value.
         CREDDA_LICENSE: ${{ inputs.license }}
+        # Read only to answer a missing id-token permission with this mode's own permissions block.
+        CREDDA_MODE: ${{ inputs.mode }}
       run: node "$GITHUB_ACTION_PATH/launcher/fetch-engine.mjs"
 
-    # ONE STEP FOR EVERY MODE, and the step id says Credda because it is now
+    # ONE STEP FOR EVERY MODE, and the step id says credda because it is now
     # any one of them. No `--import tsx`: run.mjs is plain ESM and the engine it
     # spawns is a prebuilt bundle, so there is no loader and no TypeScript at
     # run time. `CREDDA_ACTION_ROOT` is the action's own directory and every
@@ -920,7 +926,7 @@ runs:
     # `${{ github.action_path }}/..` or any other path outside this action.
     # The script takes every path from the environment, so no working-directory
     # is needed or set.
-    - name: Run Credda
+    - name: Run Achilles
       id: credda
       shell: bash
       env:

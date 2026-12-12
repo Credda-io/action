@@ -142,7 +142,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     assert.equal(gh.comments.length, 1);
     const body = gh.comments[0].body;
     assert.ok(body.startsWith(`${MARKER}\n`));
-    assert.match(body, /### Credda security: 2 proven findings/);
+    assert.match(body, /### Achilles security: 2 proven findings/);
     assert.match(body, /\*\*REGEX_BLOWUP\*\* \(CWE-1333\) at `src\/parse\.js:10`/);
     assert.match(body, /\*\*PROTOTYPE_POLLUTION\*\* \(CWE-1321\) in the package \(through `package\.json`\) through `unflatten`/);
     assert.match(body, new RegExp(`Fingerprint \`${securityFingerprint(regex(10), {})}\``));
@@ -218,7 +218,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     assert.equal(gh.comments.length, 1);
     const body = gh.comments[0].body;
     assert.ok(body.startsWith(MARKER));
-    assert.match(body, /### Credda security: the earlier findings no longer prove/);
+    assert.match(body, /### Achilles security: the earlier findings no longer prove/);
     assert.ok(body.includes(`An earlier run listed \`${securityFingerprint(regex(10), {})}\` here. On this run no exploit proved it again.`));
     assert.match(body, /That is not an audit/);
     assert.doesNotMatch(body, /\*\*REGEX_BLOWUP\*\*/);
@@ -232,7 +232,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
     const gh = fakeGitHub();
     await sync(gh, report([regex(10)]));
     await sync(gh, { schemaVersion: 1, installed: false, probes: [], findings: [] });
-    assert.match(gh.comments[0].body, /\*\*Credda could not exercise this repository's code\.\*\* .*says nothing about whether the code is safe/);
+    assert.match(gh.comments[0].body, /\*\*Achilles could not exercise this repository's code\.\*\* .*says nothing about whether the code is safe/);
   });
 
   it('a person who pastes the marker does not get their comment edited', async () => {
@@ -351,7 +351,7 @@ describe('run.mjs with pr-comment', () => {
   it('posts the one comment on a pull request from the same repository', async () => {
     const r = await runSecurity({ findings: [regex(10)], event: prEvent('acme/widgets') });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Posted the Credda comment on pull request #12\./);
+    assert.match(r.stdout, /Posted the Achilles comment on pull request #12\./);
     assert.equal(r.gh.comments.length, 1);
     assert.ok(r.gh.comments[0].body.startsWith(MARKER));
     assert.match(r.outputs, /^security-findings=1$/m);
