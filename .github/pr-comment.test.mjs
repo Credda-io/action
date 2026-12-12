@@ -239,7 +239,7 @@ describe('syncSecurityComment against a fake GitHub API', () => {
   it('does not call a finding gone when its check abstained, timed out or never ran', () => {
     const before = commentBody({ result: report([regex(10)]), earlier: null, runUrl: RUN, headSha: 'a'.repeat(40) });
     const clean = { id: 'PATH_TRAVERSAL', class: 'PATH_TRAVERSAL', verdict: 'CLEAN', site: { kind: 'package' } };
-    for (const probes of [[clean], ...['ABSTAINED', 'TIMED_OUT', 'CRASHED', 'NOT_RUN', 'CLAIMED'].map((verdict) => [clean, { id: 'REGEX_BLOWUP', class: 'REGEX_BLOWUP', verdict, site: { kind: 'source' } }])]) {
+    for (const probes of [[clean], ...['ABSTAINED', 'TIMED_OUT', 'CRASHED', 'NOT_RUN', 'CLAIMED', 'REFUSED'].map((verdict) => [clean, { id: 'REGEX_BLOWUP', class: 'REGEX_BLOWUP', verdict, site: { kind: 'source' } }])]) {
       const after = commentBody({ result: { ...report([]), probes }, earlier: before, runUrl: RUN, headSha: 'b'.repeat(40) });
       assert.doesNotMatch(after, /no longer prove/);
       assert.match(after, /not all tested again/);
