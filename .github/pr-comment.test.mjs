@@ -620,6 +620,22 @@ describe('jobs that share one comment', () => {
     assert.doesNotMatch(gh.comments[0].body, /has not|No job has proven it again/);
   });
 
+  it('two copies of one job that look alike, such as a reusable workflow called twice, are never sure for each other', async () => {
+    const gh = fakeGitHub();
+    const copy = (run) => ({ job: jobOf({ run }) });
+    await sync(gh, X, { ...copy('r1'), headSha: A });
+    await sync(gh, X, { ...copy('r1'), headSha: A });
+    await sync(gh, clean, { ...copy('r2'), headSha: B });
+    assert.doesNotMatch(gh.comments[0].body, ALL_CLEAR);
+    assert.match(heading(gh), /the earlier findings may belong to another job$/);
+    // A copy that proves nothing is noticed as well, when it ends after the one that proved something.
+    const late = fakeGitHub();
+    await sync(late, X, { ...copy('r1'), headSha: A });
+    await sync(late, clean, { ...copy('r1'), headSha: A });
+    await sync(late, clean, { ...copy('r2'), headSha: B });
+    assert.doesNotMatch(late.comments[0].body, ALL_CLEAR);
+  });
+
   it('a second attempt of the same run is a new answer from the same job', async () => {
     const gh = fakeGitHub();
     await sync(gh, X, { job: jobOf({ run: 'r1', attempt: '1' }) });
@@ -666,6 +682,13 @@ describe('jobs that share one comment', () => {
     assert.equal(gh.comments.length, 1);
     assert.equal(heading(gh), '### Achilles security: 3 proven findings');
     for (const f of findings) assert.ok(proves(gh, f));
+  });
+
+  it('two matrix legs that post at the same moment end with one comment, also when the matrix is not passed', async () => {
+    const gh = fakeGitHub();
+    await together(gh, [[X, { job: jobOf({ matrix: null, run: 'r1' }) }], [report([regex(10), fuzzed]), { job: jobOf({ matrix: null, run: 'r1' }) }]]);
+    assert.equal(gh.comments.length, 1);
+    assert.equal(heading(gh), '### Achilles security: 2 proven findings');
   });
 
   it('a job whose words were written over puts them back', async () => {
